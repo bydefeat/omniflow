@@ -13,7 +13,10 @@ export const auth = betterAuth({
   secret: env.DEFEAT_BETTER_AUTH_SESSION_SIGNING_SECRET_KEY,
   baseURL: env.DEFEAT_BETTER_AUTH_PUBLIC_APPLICATION_BASE_URL,
   database: drizzleAdapter(db, { provider: "pg", schema }),
-  advanced: { database: { generateId: () => uuidv7() } },
+  advanced: {
+    database: { generateId: () => uuidv7() },
+    ipAddress: { ipAddressHeaders: ["x-real-ip"] },
+  },
   emailAndPassword: {
     enabled: true,
     disableSignUp: true,
