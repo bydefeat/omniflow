@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
 
 import { recordAudit } from "@/modules/audit/audit.service";
 import { requestItems, requests } from "@/modules/requests/requests.schema";
@@ -7,8 +7,8 @@ import { ActionError } from "@/shared/libs/action.lib";
 import type { db } from "@/shared/libs/db.lib";
 import { formatVnd, type Vnd } from "@/shared/libs/money.lib";
 
-import { DEFAULT_FINANCE_SETTINGS, type FinanceKind, type FinanceSettings } from "./finance.constant";
-import { budgetLedger, budgets, financeSettings, financeTypeSettings, requestFinance } from "./finance.schema";
+import { DEFAULT_FINANCE_SETTINGS, type FinanceKind, type FinanceSettings, LINK_ACTIVE_STATUSES } from "./finance.constant";
+import { budgetLedger, budgets, financeSettings, financeTypeSettings, paymentVouchers, requestFinance } from "./finance.schema";
 import { vnYear } from "./finance.service";
 
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -131,6 +131,11 @@ export async function resolveBudgetId(tx: Tx, request: LockedRequest, create: bo
     const advance = await loadRequestFinance(tx, rf.advanceRequestId);
     if (advance?.budgetId) return advance.budgetId;
   }
+  const sourceId = await purchaseSourceId(tx, request.id);
+  if (sourceId) {
+    const source = await loadRequestFinance(tx, sourceId);
+    if (source?.budgetId) return source.budgetId;
+  }
   const type = await loadTypeSettings(tx, request.requestTypeId);
   if (!type || !request.departmentId) return null;
   const year = vnYear(request.submittedAt ?? new Date());
@@ -211,4 +216,73 @@ export async function syncReservation(tx: Tx, request: LockedRequest, target: Vn
     });
   }
   return { before: current, after: target, budgetId };
+}
+
+export async function committedAmount(tx: Pick<Tx, "select">, requestId: string) {
+  const [row] = await tx
+    .select({
+      payments: sql<string>`coalesce(sum(${paymentVouchers.amount}) filter (where ${paymentVouchers.kind} = 'PAYMENT' and ${paymentVouchers.status} <> 'VOIDED'), 0)::text`,
+      reversals: sql<string>`coalesce(sum(${paymentVouchers.amount}) filter (where ${paymentVouchers.kind} = 'REVERSAL' and ${paymentVouchers.status} = 'CONFIRMED'), 0)::text`,
+    })
+    .from(paymentVouchers)
+    .where(eq(paymentVouchers.requestId, requestId));
+  return vnd(row.payments) - vnd(row.reversals);
+}
+
+export async function linkedClaims(tx: Pick<Tx, "select">, sourceId: string, excludeId?: string) {
+  const [row] = await tx
+    .select({ total: sql<string>`coalesce(sum(coalesce(${requests.approvedAmount}, ${requests.totalAmount})), 0)::text` })
+    .from(requests)
+    .where(
+      and(
+        eq(requests.sourceRequestId, sourceId),
+        inArray(requests.status, [...LINK_ACTIVE_STATUSES]),
+        excludeId ? ne(requests.id, excludeId) : undefined,
+      ),
+    );
+  return vnd(row.total);
+}
+
+export async function purchaseSourceId(tx: Pick<Tx, "select">, requestId: string) {
+  const [row] = await tx.select({ sourceId: requests.sourceRequestId }).from(requests).where(eq(requests.id, requestId));
+  if (!row?.sourceId) return null;
+  const [source] = await tx
+    .select({ kind: financeTypeSettings.kind })
+    .from(requests)
+    .innerJoin(financeTypeSettings, eq(financeTypeSettings.requestTypeId, requests.requestTypeId))
+    .where(eq(requests.id, row.sourceId));
+  return source?.kind === "PURCHASE" ? row.sourceId : null;
+}
+
+async function heldByLinked(tx: Tx, sourceId: string) {
+  const [row] = await tx
+    .select({ held: sql<string>`coalesce(sum(${budgetLedger.reservedDelta} + ${budgetLedger.consumedDelta}), 0)::text` })
+    .from(budgetLedger)
+    .innerJoin(requests, eq(requests.id, budgetLedger.requestId))
+    .where(eq(requests.sourceRequestId, sourceId));
+  return vnd(row.held);
+}
+
+export async function sourceReservation(tx: Tx, requestId: string) {
+  const sourceId = await purchaseSourceId(tx, requestId);
+  return sourceId ? reservedForRequest(tx, sourceId) : 0n;
+}
+
+export async function syncLinkedReservation(tx: Tx, request: LockedRequest, target: Vnd, actor: Actor, reason: string) {
+  const sourceId = await purchaseSourceId(tx, request.id);
+  if (!sourceId) return syncReservation(tx, request, target, actor, reason);
+  const source = await lockRequest(tx, sourceId);
+  const free = async (extra: Vnd) => {
+    const left = vnd(source.payableAmount) - vnd(source.paidAmount) - (await heldByLinked(tx, sourceId)) - extra;
+    return left > 0n ? left : 0n;
+  };
+  const current = await reservedForRequest(tx, request.id);
+  const label = request.code ?? "đề nghị thanh toán";
+  if (target > current) {
+    await syncReservation(tx, source, await free(target - current), actor, `chuyển giữ chỗ sang ${label} (${reason})`);
+    return syncReservation(tx, request, target, actor, reason);
+  }
+  const result = await syncReservation(tx, request, target, actor, reason);
+  await syncReservation(tx, source, await free(0n), actor, `nhận lại giữ chỗ từ ${label} (${reason})`);
+  return result;
 }

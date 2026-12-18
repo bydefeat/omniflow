@@ -22,6 +22,7 @@ import { approvals } from "@/modules/approvals/approvals.schema";
 import { departments } from "@/modules/departments/departments.schema";
 import { requestTypes } from "@/modules/request-types/request-types.schema";
 import { attachments, requestItems, requests } from "@/modules/requests/requests.schema";
+import { signingEnvelopes } from "@/modules/signing/signing.schema";
 import { user } from "@/modules/users/users.schema";
 import { id, timestamps } from "@/shared/libs/schema.lib";
 
@@ -223,6 +224,7 @@ export const requestFinance = pgTable(
     refundReceivedAmount: money(),
     settlementConfirmedAt: timestamp({ withTimezone: true }),
     settlementConfirmedById: text().references(() => user.id),
+    acceptanceEnvelopeId: text().references(() => signingEnvelopes.id),
     ...timestamps,
   },
   (t) => [

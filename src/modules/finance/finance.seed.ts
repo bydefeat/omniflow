@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 
 import { departments } from "@/modules/departments/departments.schema";
-import { approvalSteps, requestTypes } from "@/modules/request-types/request-types.schema";
+import { approvalStepAssignees, approvalSteps, requestTypes } from "@/modules/request-types/request-types.schema";
 import type { FormField } from "@/modules/request-types/request-types.validation";
 import { user } from "@/modules/users/users.schema";
 import { db } from "@/shared/libs/db.lib";
@@ -35,7 +35,7 @@ const PLANS: Record<string, Record<string, string>> = {
   PB_KT: { CTP: "60000000", MSTB: "80000000", VPP: "15000000", TK: "20000000", DT: "30000000" },
 };
 
-type StepSeed = { name: string; approverType: "MANAGER" | "ROLE"; approverRole?: string };
+type StepSeed = { name: string; kind: "MANAGER" | "ROLE"; role?: string };
 
 async function ensureType(input: {
   code: string;
@@ -55,18 +55,17 @@ async function ensureType(input: {
         description: input.description,
         slaHours: 48,
         hasLineItems: true,
+        outputDocumentKind: "GIAY_DE_NGHI_THANH_TOAN",
         formSchema: input.formSchema,
       })
       .returning({ id: requestTypes.id });
-    await tx.insert(approvalSteps).values(
-      input.steps.map((step, index) => ({
-        requestTypeId: created.id,
-        stepOrder: index + 1,
-        name: step.name,
-        approverType: step.approverType,
-        approverRole: step.approverRole ?? null,
-      })),
-    );
+    for (const [index, step] of input.steps.entries()) {
+      const [saved] = await tx
+        .insert(approvalSteps)
+        .values({ requestTypeId: created.id, stepOrder: index + 1, name: step.name, mode: step.kind === "ROLE" ? "ANY" : "ONE" })
+        .returning({ id: approvalSteps.id });
+      await tx.insert(approvalStepAssignees).values({ stepId: saved.id, sortOrder: 0, kind: step.kind, role: step.role ?? null });
+    }
     console.info(`  + loại đơn ${input.code}`);
     return created.id;
   });
@@ -113,9 +112,9 @@ export async function seedFinance(options: { ensureUser: EnsureUser; password: s
   );
 
   const steps: StepSeed[] = [
-    { name: "Quản lý trực tiếp duyệt", approverType: "MANAGER" },
-    { name: "Kế toán kiểm tra chứng từ", approverType: "ROLE", approverRole: "accountant" },
-    { name: "Giám đốc tài chính duyệt", approverType: "ROLE", approverRole: "cfo" },
+    { name: "Quản lý trực tiếp duyệt", kind: "MANAGER" },
+    { name: "Kế toán kiểm tra chứng từ", kind: "ROLE", role: "accountant" },
+    { name: "Giám đốc tài chính duyệt", kind: "ROLE", role: "cfo" },
   ];
   await ensureType({
     code: "ADVANCE",
@@ -128,13 +127,6 @@ export async function seedFinance(options: { ensureUser: EnsureUser; password: s
     code: "SETTLEMENT",
     name: "Thanh toán hoàn ứng",
     description: "Chọn khoản tạm ứng, kê chi phí thực tế và nhập đủ hóa đơn. Chênh lệch được chi bù hoặc nộp lại.",
-    formSchema: [],
-    steps,
-  });
-  await ensureType({
-    code: "PAYMENT",
-    name: "Đề nghị thanh toán",
-    description: "Kê từng khoản chi kèm thuế suất và nhập hóa đơn GTGT; tổng hóa đơn phải khớp tổng đề nghị.",
     formSchema: [],
     steps,
   });
@@ -190,5 +182,5 @@ export async function seedFinance(options: { ensureUser: EnsureUser; password: s
       createdById: admin.id,
     });
   }
-  console.info("  + dữ liệu tài chính (khoản mục, ngân sách, loại đơn tạm ứng/hoàn ứng/thanh toán, ủy quyền ký chi)");
+  console.info("  + dữ liệu tài chính (khoản mục, ngân sách, loại đơn tạm ứng/hoàn ứng, cấu hình tài chính cho thanh toán/mua sắm, ủy quyền ký chi)");
 }

@@ -11,7 +11,8 @@ import { RequestForm } from "@/modules/requests/components/request-form";
 import { getDraftForEdit } from "@/modules/requests/requests.query";
 import { listUserOptions } from "@/modules/users/users.query";
 import { FinanceLink } from "@/modules/finance/components/finance-link";
-import { hasFinanceSettings } from "@/modules/finance/finance.query";
+import { RequestLinks } from "@/modules/finance/components/request-links";
+import { getRequestLinks, hasFinanceSettings } from "@/modules/finance/finance.query";
 import { PageHeader } from "@/shared/components/ui/page-header";
 import { requireSession } from "@/shared/libs/session.lib";
 
@@ -22,8 +23,17 @@ export default async function EditDraftPage({ params }: PageProps<"/workspace/re
   const { user } = await requireSession();
   const draft = await getDraftForEdit(requestId, user.id);
   if (!draft) notFound();
-  const [users, finance] = await Promise.all([listUserOptions({ excludeId: user.id }), hasFinanceSettings(draft.requestTypeId)]);
+  const [users, finance, links] = await Promise.all([
+    listUserOptions({ excludeId: user.id }),
+    hasFinanceSettings(draft.requestTypeId),
+    getRequestLinks(draft.id, user.id),
+  ]);
   const financeLink = finance && <FinanceLink requestId={draft.id} />;
+  const linksCard = links && (
+    <div className="mb-6">
+      <RequestLinks links={links} hrefBase="/workspace/requests" />
+    </div>
+  );
 
   if (draft.status === "RETURNED" && draft.snapshot) {
     const returned = await getLatestReturn(draft.id);
@@ -53,6 +63,7 @@ export default async function EditDraftPage({ params }: PageProps<"/workspace/re
           }
         />
         {returned && <ReturnNotice info={returned} />}
+        {linksCard}
         <RequestForm types={[type]} draft={draft} users={users} submitAction={resubmitRequest} previewAction={previewRoute} resubmit />
       </>
     );
@@ -68,6 +79,7 @@ export default async function EditDraftPage({ params }: PageProps<"/workspace/re
           </>
         }
       />
+      {linksCard}
       <RequestForm types={types} draft={draft} users={users} submitAction={submitRequest} previewAction={previewRoute} />
     </>
   );

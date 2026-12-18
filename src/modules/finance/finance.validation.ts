@@ -144,3 +144,13 @@ export const bankAccountInput = z.object({
   accountNo: z.string().trim().max(30),
   consent: z.literal(true, "Cần tích chọn đồng ý xử lý dữ liệu"),
 });
+
+export const linkedDraftInput = z.object({
+  sourceRequestId: z.string().min(1),
+  target: z.enum(["PAYMENT", "ADVANCE"]),
+});
+
+export const acceptanceFileInput = z.object({
+  requestId: z.string().min(1),
+  attachmentId: z.string().min(1).nullable(),
+});

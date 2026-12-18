@@ -12,6 +12,7 @@ import {
   varchar,
 } from "drizzle-orm/pg-core";
 
+import { DOCUMENT_KINDS } from "@/modules/documents/documents.constant";
 import { user } from "@/modules/users/users.schema";
 import { id, timestamps } from "@/shared/libs/schema.lib";
 
@@ -32,10 +33,17 @@ export const requestTypes = pgTable(
     defaultUrgency: requestUrgency().notNull().default("NORMAL"),
     allowOverBudget: boolean().notNull().default(false),
     requiresRequesterSignature: boolean().notNull().default(false),
+    outputDocumentKind: varchar({ length: 40 }).$type<(typeof DOCUMENT_KINDS)[number]>(),
     isActive: boolean().notNull().default(true),
     ...timestamps,
   },
-  (t) => [check("request_types_sla_hours_positive", sql`${t.slaHours} > 0`)],
+  (t) => [
+    check("request_types_sla_hours_positive", sql`${t.slaHours} > 0`),
+    check(
+      "request_types_output_document_kind",
+      sql`${t.outputDocumentKind} is null or ${t.outputDocumentKind} in (${sql.raw(DOCUMENT_KINDS.map((k) => `'${k}'`).join(", "))})`,
+    ),
+  ],
 );
 
 export const stepMode = pgEnum("step_mode", ["ONE", "ANY", "ALL", "QUORUM"]);

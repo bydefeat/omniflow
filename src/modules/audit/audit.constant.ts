@@ -60,6 +60,8 @@ export const AUDIT_ACTION_LABELS = {
   REQUEST_WITHDRAWN: "Rút đơn",
   REQUEST_CANCELLED: "Hủy đơn",
   REQUEST_CLONED: "Nhân bản đơn",
+  REQUEST_LINKED: "Lập đơn từ đơn gốc",
+  ACCEPTANCE_RECORDED: "Gắn biên bản nghiệm thu",
   REQUEST_CONSULTED: "Xin ý kiến",
   REQUEST_CONSULT_ANSWERED: "Cho ý kiến",
   REQUEST_SIGNED: "Ký duyệt",

@@ -16,7 +16,7 @@ export function RequestTypeGeneralForm({ type }: { type: RequestTypeDetail }) {
 
   async function save(values: RequestTypeFormValues) {
     setSaving(true);
-    const [, error] = await updateRequestType({ ...values, id: type.id });
+    const [, error] = await updateRequestType({ ...values, outputDocumentKind: values.outputDocumentKind ?? null, id: type.id });
     setSaving(false);
     if (error) return message.error(error.message);
     message.success("Đã lưu thông tin loại đơn");
@@ -37,6 +37,7 @@ export function RequestTypeGeneralForm({ type }: { type: RequestTypeDetail }) {
           defaultUrgency: type.defaultUrgency,
           allowOverBudget: type.allowOverBudget,
           requiresRequesterSignature: type.requiresRequesterSignature,
+          outputDocumentKind: type.outputDocumentKind,
         }}
         onFinish={save}
       >

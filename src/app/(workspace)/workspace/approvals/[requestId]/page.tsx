@@ -15,7 +15,8 @@ import { RequestDetail } from "@/modules/requests/components/request-detail";
 import { getRequestDetail } from "@/modules/requests/requests.query";
 import { listUserOptions } from "@/modules/users/users.query";
 import { FinanceLink } from "@/modules/finance/components/finance-link";
-import { hasFinanceSettings } from "@/modules/finance/finance.query";
+import { RequestLinks } from "@/modules/finance/components/request-links";
+import { getRequestLinks, hasFinanceSettings } from "@/modules/finance/finance.query";
 import { PageHeader } from "@/shared/components/ui/page-header";
 import { PrintButton } from "@/shared/components/ui/print-button";
 import { requireSession } from "@/shared/libs/session.lib";
@@ -35,7 +36,7 @@ export default async function ApprovalDetailPage({ params }: PageProps<"/workspa
     listUserOptions({ excludeId: user.id }),
   ]);
   if (!request || !flow || request.status === "DRAFT") notFound();
-  const finance = await hasFinanceSettings(request.requestTypeId);
+  const [finance, links] = await Promise.all([hasFinanceSettings(request.requestTypeId), getRequestLinks(requestId, user.id)]);
 
   return (
     <>
@@ -56,6 +57,7 @@ export default async function ApprovalDetailPage({ params }: PageProps<"/workspa
           )}
         </div>
         <div className="space-y-6">
+          {links && <RequestLinks links={links} hrefBase="/workspace/approvals" />}
           <ApprovalTimeline flow={flow} />
           <RequestDiscussion requestId={request.id} discussion={discussion} openConsultations={consultations} />
         </div>

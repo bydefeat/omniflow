@@ -35,12 +35,14 @@ import {
   loadSettings,
   loadTypeSettings,
   lockBudget,
+  committedAmount,
+  linkedClaims,
   type LockedRequest,
   lockRequest,
   postEntry,
   reservedForRequest,
   resolveBudgetId,
-  syncReservation,
+  syncLinkedReservation,
   type Tx,
   vnd,
 } from "./finance.ledger";
@@ -455,7 +457,7 @@ export async function reduceApprovedItems(tx: Tx, actor: Actor, requestId: strin
     ? vnd((await tx.select({ paid: requests.paidAmount }).from(requests).where(eq(requests.id, rf.advanceRequestId)))[0]?.paid)
     : 0n;
   const target = type.kind === "SETTLEMENT" ? (after.approved > advancePaid ? after.approved - advancePaid : 0n) : after.approved;
-  await syncReservation(tx, request, target, actor, "duyệt giảm");
+  await syncLinkedReservation(tx, request, target, actor, "duyệt giảm");
   return { before: before.approved, after: after.approved };
 }
 
@@ -465,17 +467,6 @@ async function lockVoucher(tx: Tx, voucherId: string) {
   const request = await lockRequest(tx, target.requestId);
   const [voucher] = await tx.select().from(paymentVouchers).where(eq(paymentVouchers.id, voucherId)).for("update");
   return { request, voucher };
-}
-
-async function committedAmount(tx: Tx, requestId: string) {
-  const [row] = await tx
-    .select({
-      payments: sql<string>`coalesce(sum(${paymentVouchers.amount}) filter (where ${paymentVouchers.kind} = 'PAYMENT' and ${paymentVouchers.status} <> 'VOIDED'), 0)::text`,
-      reversals: sql<string>`coalesce(sum(${paymentVouchers.amount}) filter (where ${paymentVouchers.kind} = 'REVERSAL' and ${paymentVouchers.status} = 'CONFIRMED'), 0)::text`,
-    })
-    .from(paymentVouchers)
-    .where(eq(paymentVouchers.requestId, requestId));
-  return vnd(row.payments) - vnd(row.reversals);
 }
 
 async function nextVoucherNumber(tx: Tx, series: string, year: number) {
@@ -518,9 +509,12 @@ export async function prepareVoucher(tx: Tx, actor: Actor, input: VoucherInput) 
   const amount = parseVnd(input.amount);
   if (amount <= 0n) reject("Số tiền chi phải lớn hơn 0");
   const committed = await committedAmount(tx, request.id);
-  const remaining = vnd(request.payableAmount) - committed;
+  const linked = await linkedClaims(tx, request.id);
+  const remaining = vnd(request.payableAmount) - committed - linked;
   if (amount > remaining) {
-    conflict(`Số tiền ${formatVnd(amount)} vượt số còn được lập phiếu ${formatVnd(remaining > 0n ? remaining : 0n)} (phải chi ${formatVnd(vnd(request.payableAmount))})`);
+    conflict(
+      `Số tiền ${formatVnd(amount)} vượt số còn được lập phiếu ${formatVnd(remaining > 0n ? remaining : 0n)} (phải chi ${formatVnd(vnd(request.payableAmount))}${linked > 0n ? `, đã chuyển ${formatVnd(linked)} sang các đề nghị thanh toán lập từ đơn này` : ""})`,
+    );
   }
   if (!input.payeeName.trim() || !input.description.trim()) reject("Phiếu chi phải có người nhận tiền và lý do chi");
 

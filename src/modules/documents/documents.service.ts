@@ -329,12 +329,6 @@ export function latestApprovals(rows: ApprovalRow[]) {
   return [...byStep.values()].sort((a, b) => a.stepOrder - b.stepOrder);
 }
 
-export function inferKindForRequest(input: { formData: Record<string, unknown>; hasItems: boolean; hasAmount: boolean }): DocumentKind {
-  if ("leaveDates" in input.formData || "leaveKind" in input.formData) return "GIAY_NGHI_PHEP";
-  if (input.hasItems || input.hasAmount) return "GIAY_DE_NGHI_THANH_TOAN";
-  return "TO_TRINH";
-}
-
 function formValue(value: unknown): string {
   if (value == null || value === "") return "—";
   if (Array.isArray(value)) return value.map(formValue).join(" – ");
@@ -342,8 +336,97 @@ function formValue(value: unknown): string {
   return String(value);
 }
 
+export const lowerFirst = (text: string) => `${text.charAt(0).toLowerCase()}${text.slice(1)}`;
+
+export const groupedVnd = (amount: Vnd) => `${amount.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".")} đồng`;
+
+export type DecisionInput = {
+  typeCode: string;
+  orgName: string;
+  authority: string;
+  requestCode: string | null;
+  requestDate: string | null;
+  requesterName: string;
+  position: string;
+  departmentName: string;
+  title: string;
+  reason: string;
+  formData: Record<string, unknown>;
+  items: DocumentItem[];
+  total: Vnd | null;
+  vatTotal: Vnd;
+};
+
+export function decisionContent(input: DecisionInput): { subject: string; content: DocumentContent } {
+  const form = input.formData;
+  const proposal = `${input.requestCode ? ` số ${input.requestCode}` : ""}${input.requestDate ? ` ngày ${input.requestDate}` : ""}`;
+  const amount =
+    input.total != null && input.total > 0n
+      ? `${groupedVnd(input.total)} (bằng chữ: ${readVnd(input.total)})${input.vatTotal > 0n ? ", đã bao gồm thuế GTGT" : ""}`
+      : null;
+  const effect = (executors: string) =>
+    `Quyết định này có hiệu lực kể từ ngày ký. ${executors} và các cá nhân có liên quan chịu trách nhiệm thi hành Quyết định này.`;
+  const bases = (proposalName: string) => [
+    `Căn cứ Điều lệ tổ chức và hoạt động của ${input.orgName}`,
+    `Căn cứ Quy chế phân cấp phê duyệt và Quy chế chi tiêu nội bộ của ${input.orgName}`,
+    `Xét ${proposalName}${proposal} của ông (bà) ${input.requesterName}, ${input.departmentName} và kết quả phê duyệt của các cấp có thẩm quyền trên hệ thống OmniFlow`,
+  ];
+
+  if (input.typeCode === "CONG_TAC") {
+    const dates = Array.isArray(form.tripDates) ? form.tripDates : [form.tripDates, form.tripDates];
+    const companions = typeof form.companions === "string" && form.companions.trim() ? form.companions.trim() : null;
+    const estimate = typeof form.estimatedCost === "string" && /^[1-9]\d{0,14}$/.test(form.estimatedCost) ? BigInt(form.estimatedCost) : null;
+    const cost = amount ?? (estimate ? `${groupedVnd(estimate)} (bằng chữ: ${readVnd(estimate)})` : null);
+    return {
+      subject: `Về việc cử ông (bà) ${input.requesterName} đi công tác`,
+      content: {
+        authority: input.authority,
+        bases: bases("Đề nghị cử đi công tác"),
+        articles: [
+          `Cử ông (bà) ${input.requesterName}, ${input.position}, ${input.departmentName}${companions ? `, cùng ${companions}` : ""} đi công tác tại ${formValue(form.destination)} từ ngày ${formValue(dates[0])} đến hết ngày ${formValue(dates[1])}. Mục đích chuyến công tác: ${formValue(form.purpose)}.${cost ? ` Kinh phí dự trù được duyệt: ${cost}.` : ""}`,
+          `Chi phí đi lại, lưu trú và phụ cấp công tác được tạm ứng, thanh toán theo Quy chế chi tiêu nội bộ của ${input.orgName}, trong phạm vi kinh phí được duyệt tại Điều 1. Người được cử đi công tác có trách nhiệm báo cáo kết quả công tác và hoàn tất thủ tục thanh toán, hoàn ứng trong thời hạn quy định.`,
+          effect(`Ông (bà) ${input.requesterName}, ${input.departmentName}, Phòng Kế toán`),
+        ],
+      },
+    };
+  }
+
+  if (input.typeCode === "RECRUIT") {
+    return {
+      subject: `Về việc phê duyệt kế hoạch tuyển dụng vị trí ${formValue(form.position)}`,
+      content: {
+        authority: input.authority,
+        bases: bases("Tờ trình tuyển dụng"),
+        articles: [
+          `Phê duyệt kế hoạch tuyển dụng ${formValue(form.headcount)} người cho vị trí ${formValue(form.position)} tại ${input.departmentName}. Lý do tuyển dụng: ${input.reason.trim()}.${amount ? ` Kinh phí tuyển dụng được duyệt: ${amount}.` : ""}`,
+          `${input.departmentName} chủ trì, phối hợp với bộ phận Nhân sự tổ chức tuyển dụng công khai, minh bạch theo Bộ luật Lao động năm 2019 và quy chế tuyển dụng của ${input.orgName}; kết quả tuyển dụng được báo cáo để ký kết hợp đồng lao động theo thẩm quyền.`,
+          effect(`${input.departmentName}, bộ phận Nhân sự`),
+        ],
+      },
+    };
+  }
+
+  const detail = input.items
+    .slice(0, 10)
+    .map((item) => `${item.name}: ${item.quantity.replace(/\.0+$/, "")} ${item.unit} × ${groupedVnd(BigInt(item.unitPrice))}`)
+    .join("; ");
+  const more = input.items.length > 10 ? `; và ${input.items.length - 10} hạng mục khác theo đề nghị` : "";
+  return {
+    subject: `Về việc phê duyệt ${lowerFirst(input.title)}`,
+    content: {
+      authority: input.authority,
+      bases: bases("đề nghị"),
+      articles: [
+        `Phê duyệt ${lowerFirst(input.title)}${amount ? ` với tổng giá trị ${amount}` : ""}. Lý do: ${input.reason.trim()}.${detail ? ` Hạng mục được duyệt: ${detail}${more}.` : ""}`,
+        `${input.departmentName} chủ trì, phối hợp với Phòng Kế toán tổ chức thực hiện theo đúng quy chế mua sắm và chi tiêu nội bộ; chỉ đề nghị thanh toán khi có biên bản nghiệm thu, hóa đơn, chứng từ hợp lệ và trong phạm vi giá trị được phê duyệt tại Điều 1.`,
+        effect(`${input.departmentName}, Phòng Kế toán`),
+      ],
+    },
+  };
+}
+
 export type CreateFromRequestOptions = {
-  kind?: DocumentKind;
+  kind: DocumentKind;
   actorId?: string;
   pdf?: { bytes: Uint8Array; slots: { name: string; page: number; rect: [number, number, number, number] }[] };
 };
@@ -352,7 +435,7 @@ const actedBy = alias(user, "acted_by");
 const onBehalfOf = alias(user, "on_behalf_of");
 const requester = alias(user, "requester");
 
-export async function createDocumentFromRequest(tx: Tx, requestId: string, options: CreateFromRequestOptions = {}) {
+export async function createDocumentFromRequest(tx: Tx, requestId: string, options: CreateFromRequestOptions) {
   const [existing] = await tx
     .select({ id: outgoingDocuments.id })
     .from(outgoingDocuments)
@@ -363,6 +446,7 @@ export async function createDocumentFromRequest(tx: Tx, requestId: string, optio
     .select({
       request: requests,
       typeName: requestTypes.name,
+      typeCode: requestTypes.code,
       requesterName: requester.name,
       requesterRole: requester.role,
       requesterDepartmentId: requester.departmentId,
@@ -420,9 +504,7 @@ export async function createDocumentFromRequest(tx: Tx, requestId: string, optio
   const steps = latestApprovals(approvalRows);
   const finalStep = steps[steps.length - 1];
   if (!finalStep?.actedById) throw new Error("Đơn chưa được duyệt bước cuối");
-  const kind =
-    options.kind ??
-    inferKindForRequest({ formData: request.formData, hasItems: itemRows.length > 0, hasAmount: request.totalAmount != null });
+  const kind = options.kind;
 
   const items: DocumentItem[] = itemRows.map((item) => ({
     name: item.name,
@@ -463,7 +545,7 @@ export async function createDocumentFromRequest(tx: Tx, requestId: string, optio
   }
   const authorityTitle = signMode === "DIRECT" ? null : titleForRoles(finalStep.onBehalfOfRole);
   const signerTitle = titleForRoles(finalStep.actedByRole);
-  const amountText = `${total.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".")} đồng`;
+  const amountText = groupedVnd(total);
   const history = steps.map(
     (s) =>
       `${s.stepName}: ${s.actedByName ?? "—"}${s.onBehalfOfName ? ` (duyệt thay ${s.onBehalfOfName})` : ""} đồng ý ngày ${formatDateTime(s.decidedAt)}${s.comment ? `, ý kiến: ${s.comment}` : ""}`,
@@ -518,26 +600,28 @@ export async function createDocumentFromRequest(tx: Tx, requestId: string, optio
       },
     };
   } else if (kind === "QUYET_DINH") {
-    subject = `Về việc phê duyệt ${request.title.charAt(0).toLowerCase()}${request.title.slice(1)}`;
-    content = {
+    ({ subject, content } = decisionContent({
+      typeCode: row.typeCode,
+      orgName: org.name,
       authority: `${authorityTitle ?? signerTitle} ${org.name}`,
-      bases: [
-        `Căn cứ Điều lệ tổ chức và hoạt động của ${org.name}`,
-        `Căn cứ Quy chế phân cấp phê duyệt nội bộ của ${org.name}`,
-        `Xét đề nghị số ${request.code ?? ""} của ông (bà) ${row.requesterName}, ${row.departmentName} và kết quả phê duyệt trên hệ thống OmniFlow`,
-      ],
-      articles: [
-        `Phê duyệt ${request.title.charAt(0).toLowerCase()}${request.title.slice(1)} với tổng giá trị ${amountText} (${readVnd(total)}). Lý do: ${request.reason}`,
-        `${row.departmentName} chủ trì, phối hợp với Phòng Kế toán tổ chức thực hiện theo đúng quy định về mua sắm và thanh toán của Công ty.`,
-        `Quyết định này có hiệu lực kể từ ngày ký. ${row.departmentName}, Phòng Kế toán và các cá nhân có liên quan chịu trách nhiệm thi hành Quyết định này.`,
-      ],
-    };
+      requestCode: request.code,
+      requestDate: request.submittedAt ? formatDate(request.submittedAt) : null,
+      requesterName: row.requesterName,
+      position: titleForRoles(row.requesterRole),
+      departmentName: row.departmentName,
+      title: request.title,
+      reason: request.reason,
+      formData: request.formData,
+      items,
+      total: items.length > 0 || request.approvedAmount != null ? total : null,
+      vatTotal,
+    }));
   } else {
-    subject = `Về việc ${request.title.charAt(0).toLowerCase()}${request.title.slice(1)}`;
+    subject = `Về việc ${lowerFirst(request.title)}`;
     recipients = [`${titleForRoles(finalStep.onBehalfOfRole ?? finalStep.actedByRole)} ${org.name}`];
     content = {
       paragraphs: [
-        `${row.departmentName} kính trình ${request.title.charAt(0).toLowerCase()}${request.title.slice(1)} (đơn ${request.code ?? ""}) do ông (bà) ${row.requesterName} đề nghị với lý do: ${request.reason}`,
+        `${row.departmentName} kính trình ${lowerFirst(request.title)} (đơn ${request.code ?? ""}) do ông (bà) ${row.requesterName} đề nghị với lý do: ${request.reason}`,
         ...(formLines.length ? [`Thông tin chi tiết: ${formLines.join("; ")}.`] : []),
         ...(request.totalAmount != null ? [`Tổng kinh phí đề nghị: ${amountText} (${readVnd(total)}).`] : []),
         `Đề nghị đã được duyệt qua các bước: ${history.join("; ")}.`,

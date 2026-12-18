@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, ne, or, type SQL, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import { getActorContext } from "@/modules/approvals/approvals.query";
@@ -6,13 +6,14 @@ import { approvals } from "@/modules/approvals/approvals.schema";
 import { decideAct } from "@/modules/approvals/approvals.service";
 import { departments } from "@/modules/departments/departments.schema";
 import { requestTypes } from "@/modules/request-types/request-types.schema";
-import { requestItems, requests } from "@/modules/requests/requests.schema";
+import { attachments, requestItems, requests } from "@/modules/requests/requests.schema";
 import { user } from "@/modules/users/users.schema";
 import { db } from "@/shared/libs/db.lib";
 import { parseRoles } from "@/shared/libs/role.lib";
 
 import { BUDGET_ADMIN_ROLES, FINANCE_ROLES, SENSITIVE_DATA_ROLES, VOUCHER_PREPARER_ROLES } from "./finance.constant";
-import { loadSettings, vnd } from "./finance.ledger";
+import { loadSettings, loadTypeSettings, vnd } from "./finance.ledger";
+import { acceptanceOf, capOf, usedOf } from "./finance.links";
 import {
   advances,
   budgetLedger,
@@ -27,7 +28,7 @@ import {
   spendingAuthorizations,
   voucherReceipts,
 } from "./finance.schema";
-import { maskAccount, vnDate, vnYear } from "./finance.service";
+import { linkSourceProblem, linkTargetOf, maskAccount, vnDate, vnYear } from "./finance.service";
 
 export async function getFinanceAccess(userId: string) {
   const [row] = await db.select({ role: user.role }).from(user).where(eq(user.id, userId));
@@ -572,3 +573,95 @@ export async function canReduceItems(userId: string, requestId: string) {
   if (!request) return false;
   return waiting.some((w) => decideAct({ ...w, requesterId: request.requesterId }, context.id, context.delegators.map((d) => d.id)).allowed);
 }
+
+const linkedType = alias(requestTypes, "linked_type");
+
+async function linkRows(where: SQL) {
+  return db
+    .select({
+      id: requests.id,
+      code: requests.code,
+      title: requests.title,
+      status: requests.status,
+      typeName: linkedType.name,
+      totalAmount: requests.totalAmount,
+      approvedAmount: requests.approvedAmount,
+      paidAmount: requests.paidAmount,
+      paymentStatus: requests.paymentStatus,
+    })
+    .from(requests)
+    .innerJoin(linkedType, eq(linkedType.id, requests.requestTypeId))
+    .where(where)
+    .orderBy(asc(requests.createdAt));
+}
+
+export type RequestLinkRow = Awaited<ReturnType<typeof linkRows>>[number];
+
+export async function getRequestLinks(requestId: string, viewerId: string) {
+  const [request] = await db
+    .select({
+      id: requests.id,
+      code: requests.code,
+      status: requests.status,
+      requesterId: requests.requesterId,
+      requestTypeId: requests.requestTypeId,
+      typeCode: requestTypes.code,
+      sourceRequestId: requests.sourceRequestId,
+      payableAmount: requests.payableAmount,
+      formData: requests.formData,
+    })
+    .from(requests)
+    .innerJoin(requestTypes, eq(requestTypes.id, requests.requestTypeId))
+    .where(eq(requests.id, requestId));
+  if (!request) return null;
+  const rf = await db.select().from(requestFinance).where(eq(requestFinance.requestId, requestId));
+  const advanceId = rf[0]?.advanceRequestId && !rf[0].linkVoidedAt ? rf[0].advanceRequestId : null;
+  const sourceIds = [request.sourceRequestId, advanceId].filter((v): v is string => Boolean(v));
+  const sources = sourceIds.length ? await linkRows(inArray(requests.id, sourceIds)) : [];
+  const linked = await linkRows(eq(requests.sourceRequestId, requestId));
+  const settlements = await db
+    .select({ id: requestFinance.requestId })
+    .from(requestFinance)
+    .where(and(eq(requestFinance.advanceRequestId, requestId), isNull(requestFinance.linkVoidedAt)));
+  const related = [
+    ...linked,
+    ...(settlements.length ? await linkRows(inArray(requests.id, settlements.map((s) => s.id))) : []),
+  ];
+
+  const type = await loadTypeSettings(db, request.requestTypeId);
+  const kind = type?.kind ?? null;
+  const target = linkTargetOf({ typeCode: request.typeCode, kind });
+  let create: { target: "PAYMENT" | "ADVANCE"; remaining: string | null } | null = null;
+  if (target) {
+    const [viewer] = await db.select({ role: user.role }).from(user).where(eq(user.id, viewerId));
+    const problem = linkSourceProblem({
+      status: request.status,
+      sourceRequesterId: request.requesterId,
+      actorId: viewerId,
+      actorRoles: parseRoles(viewer?.role),
+      target,
+      wanted: target,
+    });
+    const cap = capOf({ kind, payableAmount: request.payableAmount, formData: request.formData });
+    const remaining = cap == null ? null : cap - (await usedOf(db, { id: request.id, kind }));
+    if (!problem && (remaining == null || remaining > 0n)) create = { target, remaining: remaining?.toString() ?? null };
+  }
+
+  let acceptance: (Awaited<ReturnType<typeof acceptanceOf>> & { files: { id: string; fileName: string }[] }) | null = null;
+  if (request.sourceRequestId) {
+    const sourceType = sources.find((s) => s.id === request.sourceRequestId);
+    const [sourceRow] = sourceType ? await db.select({ typeId: requests.requestTypeId }).from(requests).where(eq(requests.id, sourceType.id)) : [];
+    if (sourceRow && (await loadTypeSettings(db, sourceRow.typeId))?.kind === "PURCHASE") {
+      const files = await db
+        .select({ id: attachments.id, fileName: attachments.fileName })
+        .from(attachments)
+        .where(and(eq(attachments.requestId, requestId), isNull(attachments.removedAt), isNull(attachments.commentId)))
+        .orderBy(asc(attachments.uploadedAt));
+      acceptance = { ...(await acceptanceOf(db, requestId)), files };
+    }
+  }
+  if (sources.length === 0 && related.length === 0 && !create && !acceptance) return null;
+  return { requestId, status: request.status, sources, related, create, acceptance, owner: request.requesterId === viewerId };
+}
+
+export type RequestLinks = NonNullable<Awaited<ReturnType<typeof getRequestLinks>>>;

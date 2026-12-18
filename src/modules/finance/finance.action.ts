@@ -7,6 +7,7 @@ import { auth } from "@/shared/libs/auth.lib";
 import { db } from "@/shared/libs/db.lib";
 
 import { type Actor, loadActor, type Tx } from "./finance.ledger";
+import { createLinkedDraft, markAcceptanceFile, startAcceptanceSigning } from "./finance.links";
 import {
   acknowledgeReceipt,
   addInvoice,
@@ -37,8 +38,10 @@ import {
   categoryInput,
   confirmVoucherInput,
   financeDetailsInput,
+  acceptanceFileInput,
   idInput,
   invoiceInput,
+  linkedDraftInput,
   reduceItemsInput,
   removeInvoiceInput,
   reversalInput,
@@ -188,3 +191,22 @@ export const registerBankAccountAction = authedProcedure
 export const revokeBankAccountAction = authedProcedure
   .createServerAction()
   .handler(async ({ ctx }) => withActor(ctx.user.id, (tx, actor) => revokeBankAccount(tx, actor)));
+
+export const createLinkedDraftAction = authedProcedure
+  .createServerAction()
+  .input(linkedDraftInput)
+  .handler(async ({ input, ctx }) =>
+    withActor(ctx.user.id, (tx, actor) =>
+      createLinkedDraft(tx, { ...actor, departmentId: ctx.user.departmentId ?? null }, input.sourceRequestId, input.target),
+    ),
+  );
+
+export const markAcceptanceFileAction = authedProcedure
+  .createServerAction()
+  .input(acceptanceFileInput)
+  .handler(async ({ input, ctx }) => withActor(ctx.user.id, (tx, actor) => markAcceptanceFile(tx, actor, input)));
+
+export const startAcceptanceSigningAction = authedProcedure
+  .createServerAction()
+  .input(idInput)
+  .handler(async ({ input, ctx }) => startAcceptanceSigning(await db.transaction((tx) => loadActor(tx, ctx.user.id)), input.id));

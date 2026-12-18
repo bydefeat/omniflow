@@ -10,7 +10,8 @@ import { RequestDiscussion } from "@/modules/approvals/components/request-discus
 import { ReturnNotice } from "@/modules/approvals/components/return-notice";
 import { CloneRequestButton } from "@/modules/requests/components/clone-request-button";
 import { FinanceLink } from "@/modules/finance/components/finance-link";
-import { hasFinanceSettings } from "@/modules/finance/finance.query";
+import { RequestLinks } from "@/modules/finance/components/request-links";
+import { getRequestLinks, hasFinanceSettings } from "@/modules/finance/finance.query";
 import { RequestDetail } from "@/modules/requests/components/request-detail";
 import { getRequestDetail } from "@/modules/requests/requests.query";
 import { listUserOptions } from "@/modules/users/users.query";
@@ -25,12 +26,13 @@ export default async function RequestPage({ params }: PageProps<"/workspace/requ
   const { user } = await requireSession();
   const request = await getRequestDetail(requestId);
   if (!request || request.requesterId !== user.id) notFound();
-  const [flow, returned, discussion, users, finance] = await Promise.all([
+  const [flow, returned, discussion, users, finance, links] = await Promise.all([
     getRequestFlow(requestId),
     request.status === "RETURNED" ? getLatestReturn(requestId) : null,
     getRequestDiscussion(requestId),
     listUserOptions({ excludeId: user.id }),
     hasFinanceSettings(request.requestTypeId),
+    getRequestLinks(requestId, user.id),
   ]);
   if (!flow) notFound();
   const open = request.status === "IN_REVIEW" || request.status === "RETURNED";
@@ -69,6 +71,7 @@ export default async function RequestPage({ params }: PageProps<"/workspace/requ
           <RequestDetail request={request} />
         </div>
         <div className="space-y-6">
+          {links && <RequestLinks links={links} hrefBase="/workspace/requests" />}
           <ApprovalTimeline flow={flow} />
           {request.status !== "DRAFT" && (
             <RequestDiscussion

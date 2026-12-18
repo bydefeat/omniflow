@@ -11,6 +11,7 @@ export const FUNCTIONAL_ROLES = [
   { value: "chief_accountant", label: "Kế toán trưởng" },
   { value: "cashier", label: "Thủ quỹ" },
   { value: "clerk", label: "Văn thư" },
+  { value: "purchaser", label: "Mua hàng" },
   { value: "hr", label: "Nhân sự" },
   { value: "cfo", label: "Giám đốc tài chính" },
   { value: "ceo", label: "Tổng giám đốc" },
