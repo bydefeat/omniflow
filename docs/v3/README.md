@@ -7,7 +7,7 @@ v2 đã có động cơ duyệt nhiều bước, văn thư, ký số và chi ti�
 | [hr.md](hr.md) | Ngày phép năm (BLLĐ Điều 113–115), nghỉ nửa ngày, thâm niên trừ nghỉ không lương vượt mức (NĐ 145 Điều 65), xin hủy kỳ nghỉ đã cấp giấy, ngày lễ, SLA tính theo giờ làm việc, bàn giao công việc → tự ủy quyền duyệt, làm thêm giờ có trần |
 | [lien-thong.md](lien-thong.md) | Mua sắm → nghiệm thu → thanh toán, công tác → tạm ứng, không chi trùng; văn bản đầu ra cấu hình theo loại đơn; danh mục nhà cung cấp |
 | [theo-doi.md](theo-doi.md) | Đơn đang ở đâu, ai giữ, chờ bao lâu; hộp "Việc cần làm"; email và nhắc hạn; tổng quan đơn vị; tìm kiếm toàn hệ thống |
-| [hanh-chinh.md](hanh-chinh.md) | Đặt phòng họp và xe; tài sản (TSCĐ/CCDC), biên bản bàn giao ký số; hồ sơ lưu trữ (NĐ 30/2020 Chương IV) |
+| [hanh-chinh.md](hanh-chinh.md) | Đặt phòng họp và xe; tài sản (TSCĐ/CCDC), biên bản bàn giao ký số, khấu hao và phân bổ, kiểm kê, thanh lý qua hội đồng; hồ sơ lưu trữ (NĐ 30/2020 Chương IV), biên bản giao nhận nộp lưu, tiêu hủy hồ sơ hết hạn |
 
 ## Việc thủ công nào đã được thay
 
@@ -55,6 +55,6 @@ Tài khoản mới: `hanhchinh@omniflow.local` (Quản lý hành chính).
 
 - Thâm niên chưa cộng thời gian học nghề, thử việc, làm việc ở nơi khác; hủy một phần kỳ nghỉ (rút ngắn).
 - Sửa hàng loạt lịch lặp; lái xe tự ghi nhật trình; định mức nhiên liệu, bảo dưỡng xe.
-- Khấu hao, kiểm kê, hội đồng thanh lý tài sản.
-- Biên bản giao nhận hồ sơ khi nộp lưu, tiêu hủy hồ sơ hết hạn.
+- Khấu hao theo ngày trong tháng, bút toán khấu hao; thanh lý nhiều tài sản trong một hồ sơ; tự xử lý chênh lệch kiểm kê.
+- Quyết định thanh lý và quyết định hủy tài liệu chưa sinh qua văn bản đi (số quyết định nhập tay); Mục lục hồ sơ toàn phông.
 - Phiếu chi mới xác nhận ô ký bằng PIN chứng thư số (người chưa có chứng thư dùng mật khẩu, có ghi rõ), chưa ký số lên nội dung phiếu; chưa có sổ cái từ định khoản phiếu chi; chưa định khoản phiếu thu.

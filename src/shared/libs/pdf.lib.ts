@@ -642,3 +642,19 @@ export async function stampPrintMark(pdf: Uint8Array, text: string) {
   }
   return doc.save({ useObjectStreams: false });
 }
+
+export function drawSignatureGrid(w: PdfWriter, parties: { label: string; name: string }[], size = 13) {
+  const columns = 2;
+  const rowHeight = mm(38);
+  for (let i = 0; i < parties.length; i += columns) {
+    w.ensureSpace(rowHeight);
+    const top = w.y;
+    for (const [j, party] of parties.slice(i, i + columns).entries()) {
+      const cx = w.left + (w.width * (2 * j + 1)) / (2 * columns);
+      w.centerText(party.label.toUpperCase(), cx, top - size, "bold", size);
+      w.centerText("(Ký, ghi rõ họ tên)", cx, top - size - 15, "italic", size - 1);
+      w.centerText(party.name, cx, top - rowHeight + mm(6), "bold", size);
+    }
+    w.y = top - rowHeight;
+  }
+}
