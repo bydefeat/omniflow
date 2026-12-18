@@ -24,7 +24,6 @@ import {
   IN_REVIEW_STATUSES,
   ORGANIZATION,
   SENSITIVE_DATA_ROLES,
-  PURCHASER_ROLE,
   VOUCHER_PREPARER_ROLES,
   VOUCHER_SERIES,
 } from "./finance.constant";
@@ -1189,7 +1188,7 @@ export function decryptAccountForPrint(encrypted: string | null) {
   return encrypted ? decryptField(encrypted, BANK_CONTEXT) : null;
 }
 
-export const SUPPLIER_EDITOR_ROLES = [...VOUCHER_PREPARER_ROLES, PURCHASER_ROLE, "admin"] as const;
+export const SUPPLIER_EDITOR_ROLES = [...VOUCHER_PREPARER_ROLES, "admin"] as const;
 
 export async function saveSupplier(
   tx: Tx,
@@ -1205,7 +1204,7 @@ export async function saveSupplier(
     isActive: boolean;
   },
 ) {
-  if (!hasAnyRole(actor, SUPPLIER_EDITOR_ROLES)) deny("Chỉ kế toán hoặc nhân viên mua hàng được sửa danh mục nhà cung cấp");
+  if (!hasAnyRole(actor, SUPPLIER_EDITOR_ROLES)) deny("Chỉ kế toán được sửa danh mục nhà cung cấp (người mua hàng không tự sửa tài khoản người nhận tiền)");
   const taxCode = input.taxCode.trim();
   if (!isValidTaxCode(taxCode)) reject("Mã số thuế không hợp lệ (sai số kiểm tra)");
   const accountNo = input.bankAccountNo?.replace(/\s/g, "") || null;

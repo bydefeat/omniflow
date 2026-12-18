@@ -1882,7 +1882,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "bookings_cancelled_by_id_user_id_fk": {
@@ -11126,7 +11126,8 @@
         "SIGNING",
         "SIGNED",
         "ISSUED",
-        "RECALLED"
+        "RECALLED",
+        "CANCELLED"
       ]
     },
     "public.register_direction": {

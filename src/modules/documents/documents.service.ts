@@ -692,3 +692,12 @@ export async function createDocumentFromRequest(tx: Tx, requestId: string, optio
   });
   return { id: created.id, signerId: created.signerId, subject: created.subject };
 }
+
+export async function cancelRequestDocuments(tx: Tx, requestId: string, actorId: string | undefined, reason: string) {
+  const docs = await tx
+    .update(outgoingDocuments)
+    .set({ status: "CANCELLED" })
+    .where(and(eq(outgoingDocuments.requestId, requestId), sql`${outgoingDocuments.status} not in ('ISSUED', 'RECALLED', 'CANCELLED')`))
+    .returning({ id: outgoingDocuments.id });
+  if (actorId) for (const doc of docs) await recordEvent(tx, { outgoingId: doc.id, actorId, action: "REQUEST_CANCELLED", comment: reason });
+}

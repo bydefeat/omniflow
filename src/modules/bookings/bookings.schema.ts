@@ -48,7 +48,7 @@ export const bookings = pgTable(
     status: bookingStatus().notNull(),
     requestId: text()
       .unique()
-      .references(() => requests.id),
+      .references(() => requests.id, { onDelete: "set null" }),
     cancelledAt: timestamp({ withTimezone: true }),
     cancelledById: text().references(() => user.id),
     cancelReason: varchar({ length: 500 }),

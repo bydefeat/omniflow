@@ -84,7 +84,7 @@ export function buildWhereabouts(
   }
   if (request.status === "APPROVED") {
     const document = request.document;
-    if (document && document.status !== "ISSUED" && document.status !== "RECALLED") {
+    if (document && !["ISSUED", "RECALLED", "CANCELLED"].includes(document.status)) {
       return {
         stage: OUTGOING_STATUS_META[document.status].label,
         holders: [documentHolder(document)],

@@ -37,6 +37,9 @@ export const createCaseFile = authedProcedure
       .from(user)
       .where(and(eq(user.id, input.keeperId), sql`${user.banned} is not true`));
     if (!keeper) throw new ActionError("NOT_FOUND", "Người lập hồ sơ không tồn tại hoặc đã bị khóa");
+    if (keeper.departmentId !== input.ownerDepartmentId) {
+      throw new ActionError("UNPROCESSABLE_CONTENT", "Người lập hồ sơ phải thuộc đơn vị sở hữu hồ sơ");
+    }
     try {
       const [created] = await db
         .insert(caseFiles)
@@ -55,7 +58,7 @@ export const addCaseItem = authedProcedure
   .handler(async ({ input, ctx }) => {
     const { file, access } = await loadManaged(ctx, input.caseFileId);
     if (file.status !== "OPEN") throw new ActionError("CONFLICT", "Hồ sơ đã kết thúc, không thêm văn bản được");
-    const allowed = (await attachableDocuments(access, file.ownerDepartmentId))[input.kind];
+    const allowed = (await attachableDocuments(access, file.ownerDepartmentId, input.targetId))[input.kind];
     if (!allowed.some((d) => d.value === input.targetId)) {
       throw new ActionError("FORBIDDEN", "Văn bản không thuộc phạm vi đơn vị hoặc đã nằm trong hồ sơ khác");
     }

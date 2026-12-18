@@ -135,6 +135,20 @@ test("HC2: đặt xe tạo đơn Đề nghị sử dụng xe, hành chính duy�
   expect(released).toMatchObject({ status: "CANCELLED", cancel_reason: "Đề nghị sử dụng xe bị từ chối" });
 
   expect((await callAction(employee, "cancelBooking", { id: booked!.id, reason: "Hoãn chuyến khảo sát" }))[1]).toBeNull();
+
+  const third = slot(40 + (Date.now() % 40), 15, 2);
+  const [withdrawn] = await callAction<{ id: string; requestId: string }>(employee, "createBooking", {
+    resourceId: car,
+    title: "Chuyến xe sẽ rút lại",
+    attendees: 2,
+    destination: "Hà Đông",
+    ...third,
+  });
+  expect((await callAction(employee, "withdrawRequest", { requestId: withdrawn!.requestId }))[1]).toBeNull();
+  const [freed] = await sql`select status from bookings where id = ${withdrawn!.id}`;
+  expect(freed.status).toBe("CANCELLED");
+  const [, resubmit] = await callAction(employee, "submitRequest", { requestId: withdrawn!.requestId });
+  expect(resubmit?.message).toContain("đặt lại xe");
 });
 
 test("HC3: ghi tăng từ đơn mua sắm, phân loại TSCĐ/CCDC, bàn giao ký số hai bên thì đổi người giữ", async ({ browser }) => {

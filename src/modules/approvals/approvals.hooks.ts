@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 
 import * as bookings from "@/modules/bookings/bookings.hooks";
-import { createDocumentFromRequest } from "@/modules/documents/documents.service";
+import { createDocumentFromRequest, cancelRequestDocuments } from "@/modules/documents/documents.service";
 import * as finance from "@/modules/finance/finance.hooks";
 import * as leave from "@/modules/leave/leave.hooks";
 import { notifyUsers } from "@/modules/notifications/notifications.service";
@@ -15,6 +15,7 @@ export type CloseReason = "REJECTED" | "CANCELLED" | "WITHDRAWN" | "RETURNED";
 
 export async function beforeSubmitValidate(tx: HookTx, requestId: string): Promise<string[]> {
   await leave.beforeSubmitValidate(tx, requestId);
+  await bookings.beforeSubmitValidate(tx, requestId);
   return (await finance.beforeSubmitValidate(tx, requestId)).warnings;
 }
 
@@ -55,6 +56,7 @@ export async function onFinalApproved(tx: HookTx, requestId: string, actorId?: s
 export async function onClosed(tx: HookTx, requestId: string, reason: CloseReason, actorId?: string): Promise<void> {
   await finance.onClosed(tx, requestId, reason, actorId);
   await leave.onClosed(tx, requestId);
+  if (reason === "CANCELLED") await cancelRequestDocuments(tx, requestId, actorId, "Đơn đã bị hủy sau khi duyệt");
   await bookings.onClosed(tx, requestId, reason, actorId);
 }
 

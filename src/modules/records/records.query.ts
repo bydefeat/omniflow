@@ -161,7 +161,7 @@ export async function getCaseFile(caseFileId: string) {
 
 export type CaseFileDetail = NonNullable<Awaited<ReturnType<typeof getCaseFile>>>;
 
-export async function attachableDocuments(access: RecordsAccess, ownerDepartmentId: string) {
+export async function attachableDocuments(access: RecordsAccess, ownerDepartmentId: string, onlyId?: string) {
   const scoped = !access.clerk;
   const [outgoing, incoming, requestRows] = await Promise.all([
     db
@@ -170,6 +170,7 @@ export async function attachableDocuments(access: RecordsAccess, ownerDepartment
       .where(
         and(
           inArray(outgoingDocuments.status, ["ISSUED", "RECALLED"]),
+          onlyId ? eq(outgoingDocuments.id, onlyId) : undefined,
           scoped ? eq(outgoingDocuments.departmentId, ownerDepartmentId) : undefined,
           notExists(db.select({ id: caseFileItems.id }).from(caseFileItems).where(eq(caseFileItems.outgoingId, outgoingDocuments.id))),
         ),
@@ -181,6 +182,7 @@ export async function attachableDocuments(access: RecordsAccess, ownerDepartment
       .from(incomingDocuments)
       .where(
         and(
+          onlyId ? eq(incomingDocuments.id, onlyId) : undefined,
           scoped
             ? exists(
                 db
@@ -206,6 +208,7 @@ export async function attachableDocuments(access: RecordsAccess, ownerDepartment
       .where(
         and(
           ne(requests.status, "DRAFT"),
+          onlyId ? eq(requests.id, onlyId) : undefined,
           scoped ? eq(requests.departmentId, ownerDepartmentId) : undefined,
           notExists(db.select({ id: caseFileItems.id }).from(caseFileItems).where(eq(caseFileItems.requestId, requests.id))),
         ),

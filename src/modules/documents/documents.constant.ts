@@ -84,6 +84,7 @@ export const OUTGOING_STATUSES = [
   "SIGNED",
   "ISSUED",
   "RECALLED",
+  "CANCELLED",
 ] as const;
 
 export type OutgoingStatus = (typeof OUTGOING_STATUSES)[number];
@@ -96,6 +97,7 @@ export const OUTGOING_STATUS_META: Record<OutgoingStatus, { label: string; color
   SIGNED: { label: "Đã ký, chờ cấp số", color: "cyan" },
   ISSUED: { label: "Đã ban hành", color: "success" },
   RECALLED: { label: "Đã thu hồi", color: "error" },
+  CANCELLED: { label: "Đã hủy theo đơn", color: "default" },
 };
 
 export const INCOMING_STATUSES = ["RECEIVED", "DIRECTING", "PROCESSING", "DONE", "RECALLED"] as const;
@@ -153,6 +155,7 @@ export const DOCUMENT_EVENT_LABELS: Record<string, string> = {
   SIGNED: "Ký số ban hành",
   ISSUED: "Cấp số, ký số cơ quan, phát hành",
   RECALLED: "Thu hồi",
+  REQUEST_CANCELLED: "Hủy theo đơn đã hủy",
   RECEIVED: "Vào sổ văn bản đến",
   SENT_TO_LEADER: "Trình lãnh đạo",
   DIRECTED: "Ý kiến chỉ đạo, phân công",

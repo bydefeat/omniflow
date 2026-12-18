@@ -106,6 +106,8 @@ test("phép năm: chặn vượt số dư, trùng lịch, nghỉ kết hôn quá
   expect(cancelError).toBeNull();
   const [cancelled] = await sql`select status from requests where id = ${annual.requestId}`;
   expect(cancelled.status).toBe("CANCELLED");
+  const [permit] = await sql`select status from outgoing_documents where request_id = ${annual.requestId}`;
+  expect(permit.status).toBe("CANCELLED");
   expect(await record(annual.requestId)).toBeUndefined();
   expect(await usedDays("employee", 2027)).toBe(usedBefore);
 });

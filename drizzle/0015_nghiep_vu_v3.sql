@@ -1,3 +1,4 @@
+ALTER TYPE "public"."outgoing_status" ADD VALUE 'CANCELLED';--> statement-breakpoint
 CREATE TYPE "public"."asset_class" AS ENUM('FIXED_ASSET', 'TOOL');--> statement-breakpoint
 CREATE TYPE "public"."asset_event_action" AS ENUM('RECORDED', 'HANDED_OVER', 'STATUS_CHANGED');--> statement-breakpoint
 CREATE TYPE "public"."asset_status" AS ENUM('IN_USE', 'IN_STOCK', 'BROKEN', 'DISPOSED');--> statement-breakpoint
@@ -233,7 +234,7 @@ ALTER TABLE "assets" ADD CONSTRAINT "assets_source_item_id_request_items_id_fk" 
 ALTER TABLE "assets" ADD CONSTRAINT "assets_pending_handover_id_asset_handovers_id_fk" FOREIGN KEY ("pending_handover_id") REFERENCES "public"."asset_handovers"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "bookings" ADD CONSTRAINT "bookings_resource_id_booking_resources_id_fk" FOREIGN KEY ("resource_id") REFERENCES "public"."booking_resources"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "bookings" ADD CONSTRAINT "bookings_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "bookings" ADD CONSTRAINT "bookings_request_id_requests_id_fk" FOREIGN KEY ("request_id") REFERENCES "public"."requests"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "bookings" ADD CONSTRAINT "bookings_request_id_requests_id_fk" FOREIGN KEY ("request_id") REFERENCES "public"."requests"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "bookings" ADD CONSTRAINT "bookings_cancelled_by_id_user_id_fk" FOREIGN KEY ("cancelled_by_id") REFERENCES "public"."user"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "suppliers" ADD CONSTRAINT "suppliers_created_by_id_user_id_fk" FOREIGN KEY ("created_by_id") REFERENCES "public"."user"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "leave_balances" ADD CONSTRAINT "leave_balances_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
