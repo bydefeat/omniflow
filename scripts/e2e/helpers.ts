@@ -145,7 +145,7 @@ export const expenseDraft = (title: string) => ({
   title,
   reason: "Công tác Đà Nẵng gặp khách hàng",
   formData: { destination: "Đà Nẵng", tripDates: ["2026-10-20", "2026-10-22"] },
-  items: [{ name: "Vé máy bay", unit: "Vé", quantity: 2, unitPrice: 1_500_000 }],
+  items: [{ name: "Vé máy bay", unit: "Vé", quantity: "2", unitPrice: "1500000", vatRate: "KCT" }],
 });
 
 export async function createSubmittedExpense(employee: APIRequestContext, title: string) {
@@ -154,6 +154,7 @@ export async function createSubmittedExpense(employee: APIRequestContext, title:
     requestTypeId: await requestTypeId("EXPENSE"),
   });
   expect(error).toBeNull();
+  await addInvoice(employee, draft!.id);
   const [, submitError] = await callAction(employee, "submitRequest", { requestId: draft!.id });
   expect(submitError).toBeNull();
   return draft!.id;
@@ -245,4 +246,38 @@ export function decodeMailBody(mail: SentMail) {
     return Buffer.from(bytes, "latin1").toString("utf8");
   }
   return body;
+}
+
+let invoiceSeq = 0;
+
+export async function addInvoice(context: APIRequestContext, requestId: string) {
+  const [row] = await sql`select subtotal_amount, tax_amount from requests where id = ${requestId}`;
+  const number = String((Date.now() % 10_000_000) * 10 + (invoiceSeq++ % 10));
+  const [, error] = await callAction(context, "addInvoiceAction", {
+    requestId,
+    templateCode: "1",
+    symbol: "C26TAA",
+    number,
+    issueDate: new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 10),
+    sellerTaxCode: "0101248141",
+    sellerName: "Công ty kiểm thử",
+    buyerTaxCode: "0312345673",
+    subtotalAmount: String(row.subtotal_amount),
+    taxAmount: String(row.tax_amount),
+    paymentMethod: "NON_CASH",
+    relation: "ORIGINAL",
+    original: null,
+    attachmentId: null,
+  });
+  expect(error).toBeNull();
+}
+
+export async function addAttachment(requestId: string, fileName = "bao_gia.pdf") {
+  const key = crypto.randomUUID();
+  const body = "%PDF-1.4\n%%EOF\n";
+  await putStoredObject(key, body);
+  await sql`
+    insert into attachments (id, request_id, file_name, storage_key, mime_type, size_bytes, uploaded_by_id)
+    select ${crypto.randomUUID()}, id, ${fileName}, ${key}, 'application/pdf', ${body.length}, requester_id
+    from requests where id = ${requestId}`;
 }

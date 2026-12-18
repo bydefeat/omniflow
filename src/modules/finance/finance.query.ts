@@ -214,6 +214,14 @@ export async function getRequestFinancePanel(requestId: string) {
 
 export type RequestFinancePanelData = NonNullable<Awaited<ReturnType<typeof getRequestFinancePanel>>>;
 
+export async function hasFinanceSettings(requestTypeId: string) {
+  const [row] = await db
+    .select({ id: financeTypeSettings.requestTypeId })
+    .from(financeTypeSettings)
+    .where(eq(financeTypeSettings.requestTypeId, requestTypeId));
+  return Boolean(row);
+}
+
 export async function listOpenAdvancesOf(userId: string) {
   return db
     .select({ requestId: advances.requestId, code: requests.code, title: requests.title, amount: advances.amount, dueDate: advances.dueDate })

@@ -13,6 +13,7 @@ import {
   USERS,
   waitForBlockedQuery,
   waitingApprovalId,
+  addInvoice,
 } from "./helpers";
 
 async function createDraft(title: string) {
@@ -22,6 +23,7 @@ async function createDraft(title: string) {
     requestTypeId: await requestTypeId("EXPENSE"),
   });
   expect(error).toBeNull();
+  await addInvoice(employee, draft!.id);
   return { employee, id: draft!.id };
 }
 
@@ -67,14 +69,14 @@ test("lưu nháp trùng lúc gửi đơn không ghi đè hạng mục của đơ
       callAction(employee, "updateDraft", {
         ...expenseDraft("Đổi sau khi gửi"),
         id,
-        items: [{ name: "Thêm sau khi gửi", unit: "Cái", quantity: 9, unitPrice: 9_000_000 }],
+        items: [{ name: "Thêm sau khi gửi", unit: "Cái", quantity: "9", unitPrice: "9000000", vatRate: "KCT" }],
       }),
     );
     expect(error?.code).toBe("NOT_FOUND");
     const items = await sql`select name from request_items where request_id = ${id}`;
     expect(items.map((i) => i.name)).toEqual(["Vé máy bay"]);
     const [request] = await sql`select title, total_amount from requests where id = ${id}`;
-    expect(request.total_amount).toBe("3000000.00");
+    expect(request.total_amount).toBe("3000000");
     expect(request.title).not.toBe("Đổi sau khi gửi");
   } finally {
     await retire(id);

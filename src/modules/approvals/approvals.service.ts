@@ -3,7 +3,7 @@ import { evaluateCondition, explainCondition } from "@/modules/request-types/req
 import type { StepAssignee, StepMode, Urgency } from "@/modules/request-types/request-types.validation";
 import type { RouteStep, RouteUser, StepSnapshot } from "@/modules/requests/requests.schema";
 import { APPROVER_ROLES } from "@/shared/constants/role.constant";
-import { formatVnd } from "@/shared/libs/money.lib";
+import { computeLine, computeTotals, formatVnd, isVatRate } from "@/shared/libs/money.lib";
 
 export type RouteFacts = {
   totalAmount: bigint;
@@ -330,16 +330,13 @@ export function amountFromNumeric(value: string | null | undefined): bigint {
   return match[1] ? -whole : whole;
 }
 
-function hundredths(value: string | number) {
-  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(String(value).trim());
-  if (!match) throw new RangeError("Giá trị tối đa 2 chữ số thập phân");
-  return BigInt(match[1]) * 100n + BigInt((match[2] ?? "").padEnd(2, "0"));
-}
-
-export function draftItemsTotal(items: { quantity: string | number; unitPrice: string | number }[]): bigint {
-  let total = 0n;
-  for (const item of items) total += hundredths(item.quantity) * hundredths(item.unitPrice);
-  return (total + 5_000n) / 10_000n;
+export function draftItemsTotal(
+  items: { quantity: string | number; unitPrice: string | number; vatRate?: string | null }[],
+): bigint {
+  const lines = items.map((item) =>
+    computeLine({ quantity: item.quantity, unitPrice: String(item.unitPrice), vatRate: isVatRate(item.vatRate) ? item.vatRate : "KCT" }),
+  );
+  return computeTotals(lines).totalAmount;
 }
 
 export function compareUrgency(a: Urgency, b: Urgency) {

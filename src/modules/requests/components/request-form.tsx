@@ -70,7 +70,7 @@ export function RequestForm({ types, draft, submitAction, previewAction, users, 
     const timer = setTimeout(async () => {
       const items = ((watchedItems as LineItemValue[] | undefined) ?? [])
         .filter((item) => !isBlankLineItem(item) && !lineItemProblem(item))
-        .map((item) => ({ quantity: item.quantity ?? 0, unitPrice: item.unitPrice ?? 0 }));
+        .map((item) => ({ quantity: item.quantity ?? 0, unitPrice: item.unitPrice ?? 0, vatRate: item.vatRate }));
       const [data, error] = await previewAction({
         requestTypeId: type.id,
         requestId: draft?.id,

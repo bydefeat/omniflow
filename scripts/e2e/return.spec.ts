@@ -14,6 +14,7 @@ import {
   storedObjectExists,
   USERS,
   waitingApprovalId,
+  addInvoice,
 } from "./helpers";
 
 const pdf = Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n");
@@ -113,6 +114,7 @@ test("tệp đã gửi chỉ bị gỡ mềm khi bổ sung, phiên bản trướ
     requestTypeId: await requestTypeId("EXPENSE"),
   });
   const requestId = created!.id;
+  await addInvoice(employee, requestId);
   const [owner] = await sql`select requester_id from requests where id = ${requestId}`;
   async function attach(fileName: string) {
     const key = crypto.randomUUID();

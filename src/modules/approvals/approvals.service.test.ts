@@ -340,8 +340,9 @@ describe("money helpers", () => {
     assert.equal(amountFromNumeric(null), 0n);
   });
   it("sums draft items without floating point", () => {
-    assert.equal(draftItemsTotal([{ quantity: 3, unitPrice: "0.1" }]), 0n);
-    assert.equal(draftItemsTotal([{ quantity: "2.5", unitPrice: 1_000_001 }, { quantity: 1, unitPrice: "0.5" }]), 2_500_003n);
+    assert.equal(draftItemsTotal([{ quantity: "2.5", unitPrice: 1_000_001 }, { quantity: 1, unitPrice: 3 }]), 2_500_006n);
+    assert.equal(draftItemsTotal([{ quantity: 1, unitPrice: 50_000_000, vatRate: "10" }]), 55_000_000n);
+    assert.equal(draftItemsTotal([{ quantity: "0.5", unitPrice: 5, vatRate: "KCT" }, { quantity: "0.5", unitPrice: 5 }]), 6n);
   });
   it("canonical JSON sorts keys", () => assert.equal(canonicalJson({ b: 1, a: { d: 2n, c: [1] } }), '{"a":{"c":[1],"d":"2"},"b":1}'));
   it("computes due time from SLA hours", () =>

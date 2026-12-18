@@ -11,8 +11,9 @@ function format(value: string | undefined, info: { userTyping: boolean; input: s
 }
 
 function parse(text: string | undefined) {
-  const value = (text ?? "").replace(/[.\s]/g, "").replace(/đ$/i, "");
-  return /^\d*$/.test(value) ? value.replace(/^0+(?=\d)/, "") : "NaN";
+  const trimmed = (text ?? "").replace(/\s/g, "").replace(/đ$/i, "");
+  if (!/^(\d*|\d{1,3}(\.\d{3})+)$/.test(trimmed)) return "NaN";
+  return trimmed.replace(/\./g, "").replace(/^0+(?=\d)/, "");
 }
 
 type Props = {

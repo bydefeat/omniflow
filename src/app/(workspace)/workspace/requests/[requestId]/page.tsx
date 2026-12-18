@@ -9,6 +9,8 @@ import { CancelRequestButton, WithdrawRequestButton } from "@/modules/approvals/
 import { RequestDiscussion } from "@/modules/approvals/components/request-discussion";
 import { ReturnNotice } from "@/modules/approvals/components/return-notice";
 import { CloneRequestButton } from "@/modules/requests/components/clone-request-button";
+import { FinanceLink } from "@/modules/finance/components/finance-link";
+import { hasFinanceSettings } from "@/modules/finance/finance.query";
 import { RequestDetail } from "@/modules/requests/components/request-detail";
 import { getRequestDetail } from "@/modules/requests/requests.query";
 import { listUserOptions } from "@/modules/users/users.query";
@@ -23,11 +25,12 @@ export default async function RequestPage({ params }: PageProps<"/workspace/requ
   const { user } = await requireSession();
   const request = await getRequestDetail(requestId);
   if (!request || request.requesterId !== user.id) notFound();
-  const [flow, returned, discussion, users] = await Promise.all([
+  const [flow, returned, discussion, users, finance] = await Promise.all([
     getRequestFlow(requestId),
     request.status === "RETURNED" ? getLatestReturn(requestId) : null,
     getRequestDiscussion(requestId),
     listUserOptions({ excludeId: user.id }),
+    hasFinanceSettings(request.requestTypeId),
   ]);
   if (!flow) notFound();
   const open = request.status === "IN_REVIEW" || request.status === "RETURNED";
@@ -40,6 +43,7 @@ export default async function RequestPage({ params }: PageProps<"/workspace/requ
         backHref="/workspace/requests"
         extra={
           <>
+            {finance && <FinanceLink requestId={request.id} />}
             {request.status !== "DRAFT" && <PrintButton />}
             {request.status === "DRAFT" && (
               <Link href={`/workspace/requests/${request.id}/edit`}>

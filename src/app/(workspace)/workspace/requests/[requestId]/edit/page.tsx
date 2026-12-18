@@ -10,6 +10,8 @@ import { DeleteDraftButton } from "@/modules/requests/components/delete-draft-bu
 import { RequestForm } from "@/modules/requests/components/request-form";
 import { getDraftForEdit } from "@/modules/requests/requests.query";
 import { listUserOptions } from "@/modules/users/users.query";
+import { FinanceLink } from "@/modules/finance/components/finance-link";
+import { hasFinanceSettings } from "@/modules/finance/finance.query";
 import { PageHeader } from "@/shared/components/ui/page-header";
 import { requireSession } from "@/shared/libs/session.lib";
 
@@ -20,7 +22,8 @@ export default async function EditDraftPage({ params }: PageProps<"/workspace/re
   const { user } = await requireSession();
   const draft = await getDraftForEdit(requestId, user.id);
   if (!draft) notFound();
-  const users = await listUserOptions({ excludeId: user.id });
+  const [users, finance] = await Promise.all([listUserOptions({ excludeId: user.id }), hasFinanceSettings(draft.requestTypeId)]);
+  const financeLink = finance && <FinanceLink requestId={draft.id} />;
 
   if (draft.status === "RETURNED" && draft.snapshot) {
     const returned = await getLatestReturn(draft.id);
@@ -42,7 +45,12 @@ export default async function EditDraftPage({ params }: PageProps<"/workspace/re
           title="Bổ sung đơn"
           subtitle={draft.typeName}
           backHref={`/workspace/requests/${draft.id}`}
-          extra={<CancelRequestButton requestId={draft.id} redirectTo={`/workspace/requests/${draft.id}`} />}
+          extra={
+            <>
+              {financeLink}
+              <CancelRequestButton requestId={draft.id} redirectTo={`/workspace/requests/${draft.id}`} />
+            </>
+          }
         />
         {returned && <ReturnNotice info={returned} />}
         <RequestForm types={[type]} draft={draft} users={users} submitAction={resubmitRequest} previewAction={previewRoute} resubmit />
@@ -53,7 +61,13 @@ export default async function EditDraftPage({ params }: PageProps<"/workspace/re
   const types = await listActiveRequestTypes();
   return (
     <>
-      <PageHeader title="Sửa đơn nháp" backHref="/workspace/requests" extra={<DeleteDraftButton requestId={draft.id} />} />
+      <PageHeader title="Sửa đơn nháp" backHref="/workspace/requests" extra={
+          <>
+            {financeLink}
+            <DeleteDraftButton requestId={draft.id} />
+          </>
+        }
+      />
       <RequestForm types={types} draft={draft} users={users} submitAction={submitRequest} previewAction={previewRoute} />
     </>
   );

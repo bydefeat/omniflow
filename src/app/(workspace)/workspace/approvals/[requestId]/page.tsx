@@ -14,6 +14,8 @@ import { RequestDiscussion } from "@/modules/approvals/components/request-discus
 import { RequestDetail } from "@/modules/requests/components/request-detail";
 import { getRequestDetail } from "@/modules/requests/requests.query";
 import { listUserOptions } from "@/modules/users/users.query";
+import { FinanceLink } from "@/modules/finance/components/finance-link";
+import { hasFinanceSettings } from "@/modules/finance/finance.query";
 import { PageHeader } from "@/shared/components/ui/page-header";
 import { PrintButton } from "@/shared/components/ui/print-button";
 import { requireSession } from "@/shared/libs/session.lib";
@@ -33,10 +35,17 @@ export default async function ApprovalDetailPage({ params }: PageProps<"/workspa
     listUserOptions({ excludeId: user.id }),
   ]);
   if (!request || !flow || request.status === "DRAFT") notFound();
+  const finance = await hasFinanceSettings(request.requestTypeId);
 
   return (
     <>
-      <PageHeader title={request.code} subtitle={request.typeName} backHref="/workspace/approvals" extra={<PrintButton />} />
+      <PageHeader title={request.code} subtitle={request.typeName} backHref="/workspace/approvals" extra={
+          <>
+            {finance && <FinanceLink requestId={request.id} label="Hóa đơn, duyệt số tiền" />}
+            <PrintButton />
+          </>
+        }
+      />
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
           <RequestDetail request={request} />

@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { type APIRequestContext, expect, test } from "@playwright/test";
 
-import { apiAs, callAction, clickUntilVisible, pageAs, requestTypeId, sql, USERS, type UserKey } from "./helpers";
+import { addAttachment, addInvoice, apiAs, callAction, clickUntilVisible, pageAs, requestTypeId, sql, USERS, type UserKey } from "./helpers";
 
 const root = path.resolve(__dirname, "../..");
 const PASSWORD = USERS.employee.password;
@@ -26,6 +26,8 @@ async function draft(context: APIRequestContext, code: string, values: Record<st
   });
   expect(error).toBeNull();
   cleanup.push({ context, requestId: created!.id });
+  if (code === "ASSET_BUY") await addAttachment(created!.id);
+  if (code === "PAYMENT" || code === "EXPENSE") await addInvoice(context, created!.id);
   return created!.id;
 }
 
@@ -99,7 +101,7 @@ test("KB2 + KB4: trả lại thiếu báo giá, trình lại vòng 2 tiếp tụ
   const requestId = await draft(employee, "ASSET_BUY", {
     title: `Mua màn hình ${Date.now()}`,
     formData: { neededBy: "2026-12-30" },
-    items: [{ name: "Màn hình 27 inch", unit: "Cái", quantity: 2, unitPrice: 7_500_000 }],
+    items: [{ name: "Màn hình 27 inch", unit: "Cái", quantity: "2", unitPrice: "7500000", vatRate: "KCT" }],
   });
   expect((await callAction(employee, "submitRequest", { requestId }))[1]).toBeNull();
   expect(await status(requestId)).toEqual({ status: "IN_REVIEW", round: 1 });
@@ -128,7 +130,7 @@ test("KB2 + KB4: trả lại thiếu báo giá, trình lại vòng 2 tiếp tụ
     title: "Mua màn hình (đã bổ sung báo giá)",
     reason: "Kiểm thử quy trình v2 — đã có báo giá",
     formData: { neededBy: "2026-12-30" },
-    items: [{ name: "Màn hình 27 inch", unit: "Cái", quantity: 2, unitPrice: 7_200_000 }],
+    items: [{ name: "Màn hình 27 inch", unit: "Cái", quantity: "2", unitPrice: "7200000", vatRate: "KCT" }],
   });
   expect(updateError).toBeNull();
   expect((await callAction(employee, "resubmitRequest", { requestId }))[1]).toBeNull();
@@ -217,7 +219,7 @@ test("KB8: quá hạn bước được leo thang lên cấp trên kèm thông b�
 test("KB9: đề nghị thanh toán 35 triệu vượt hạn mức trưởng phòng tự thêm CFO; kế toán ký bằng mật khẩu", async () => {
   const employee = await apiAs("employee");
   const typeId = await requestTypeId("PAYMENT");
-  const items = [{ name: "Thanh toán dịch vụ cloud", unit: "Tháng", quantity: 1, unitPrice: 35_000_000 }];
+  const items = [{ name: "Thanh toán dịch vụ cloud", unit: "Tháng", quantity: "1", unitPrice: "35000000", vatRate: "KCT" }];
   const [preview] = await callAction<{ steps: PreviewStep[] }>(employee, "previewRoute", {
     requestTypeId: typeId,
     formData: { payee: "Công ty ABC" },
@@ -249,7 +251,7 @@ test("rút đơn về nháp, hủy có lý do rồi nhân bản thành đơn m�
   const requestId = await draft(employee, "EXPENSE", {
     title: `Công tác ${Date.now()}`,
     formData: { destination: "Huế", tripDates: ["2026-12-20", "2026-12-21"] },
-    items: [{ name: "Vé tàu", unit: "Vé", quantity: 2, unitPrice: 600_000 }],
+    items: [{ name: "Vé tàu", unit: "Vé", quantity: "2", unitPrice: "600000", vatRate: "KCT" }],
   });
   expect((await callAction(employee, "submitRequest", { requestId }))[1]).toBeNull();
   expect((await callAction(employee, "withdrawRequest", { requestId }))[1]).toBeNull();

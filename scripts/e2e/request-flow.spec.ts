@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { apiAs, callAction, clickUntilVisible, openDialog, pageAs, sql, waitingApprovalId } from "./helpers";
+import { addInvoice, apiAs, callAction, clickUntilVisible, openDialog, pageAs, sql, waitingApprovalId } from "./helpers";
 
 const pdf = Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n");
 
@@ -49,12 +49,17 @@ test("tạo đơn có hạng mục, lưu nháp, đính kèm, gửi và duyệt �
     await page.getByRole("button", { name: "Lưu nháp" }).filter({ visible: true }).click();
     await expect(page.getByText("Đã lưu nháp")).toBeVisible();
     const [saved] = await sql`select total_amount from requests where id = ${requestId}`;
-    expect(saved.total_amount).toBe("3750000.00");
+    expect(saved.total_amount).toBe("3750000");
   });
 
   await test.step("đính kèm hóa đơn PDF", async () => {
     await page.locator('input[type="file"]').setInputFiles({ name: "hoa_don_vat.pdf", mimeType: "application/pdf", buffer: pdf });
     await expect(page.getByText("hoa_don_vat.pdf")).toBeVisible();
+  });
+
+  await test.step("khai báo hóa đơn GTGT ở trang tài chính", async () => {
+    await expect(page.getByRole("link", { name: /Hóa đơn & tài chính/ })).toBeVisible();
+    await addInvoice(await apiAs("employee"), requestId);
   });
 
   await test.step("gửi duyệt", async () => {
@@ -93,9 +98,10 @@ test("sửa cấu hình loại đơn không làm thay đổi đơn đang chờ d
     title: `Snapshot ${Date.now()}`,
     reason: "Kiểm tra bản chụp cấu hình",
     formData: { destination: "Huế", tripDates: ["2026-11-01", "2026-11-02"] },
-    items: [{ name: "Khách sạn", unit: "Đêm", quantity: 1, unitPrice: 800_000 }],
+    items: [{ name: "Khách sạn", unit: "Đêm", quantity: "1", unitPrice: "800000", vatRate: "KCT" }],
     requestTypeId: type.id,
   });
+  await addInvoice(employee, draft!.id);
   expect((await callAction(employee, "submitRequest", { requestId: draft!.id }))[1]).toBeNull();
   const originalSteps = await currentSteps(type.id);
 
@@ -124,7 +130,7 @@ test("sửa cấu hình loại đơn không làm thay đổi đơn đang chờ d
     const approverPage = await pageAs(browser, "itLead");
     await approverPage.goto(`/workspace/approvals/${draft!.id}`);
     await expect(approverPage.getByText("Nơi công tác")).toBeVisible();
-    await expect(approverPage.getByText("Huế")).toBeVisible();
+    await expect(approverPage.getByText("Huế", { exact: true })).toBeVisible();
     await expect(approverPage.getByText("Khách sạn")).toBeVisible();
     await expect(approverPage.getByText("Thành phố")).toHaveCount(0);
     await approverPage.context().close();

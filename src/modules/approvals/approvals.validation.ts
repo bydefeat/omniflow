@@ -80,7 +80,7 @@ export const previewRouteInput = z.object({
   urgency: z.enum(URGENCIES).optional(),
   formData: z.record(z.string(), z.unknown()).default({}),
   items: z
-    .array(z.object({ quantity: previewNumber, unitPrice: previewNumber }))
+    .array(z.object({ quantity: previewNumber, unitPrice: previewNumber, vatRate: z.string().max(3).optional() }))
     .max(100)
     .default([]),
 });

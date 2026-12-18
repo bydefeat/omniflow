@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { uuidv7 } from "uuidv7";
 
-import { apiAs, callAction, clickUntilVisible, expenseDraft, pageAs, requestTypeId, sql, USERS, waitingApprovalId } from "./helpers";
+import { addAttachment, apiAs, callAction, clickUntilVisible, expenseDraft, pageAs, requestTypeId, sql, USERS, waitingApprovalId } from "./helpers";
 
 async function userId(email: string) {
   const [row] = await sql`select id from "user" where email = ${email}`;
@@ -27,10 +27,11 @@ test("người chỉ được ủy quyền vào được trang ủy quyền, ng�
       title: `Duyệt thay CFO ${Date.now()}`,
       reason: "Mua máy tính cho kế toán",
       formData: { neededBy: "2026-12-01" },
-      items: [{ name: "Laptop", unit: "Cái", quantity: 1, unitPrice: 20_000_000 }],
+      items: [{ name: "Laptop", unit: "Cái", quantity: "1", unitPrice: "20000000", vatRate: "KCT" }],
       requestTypeId: await requestTypeId("ASSET_BUY"),
     });
     requestId = draft!.id;
+    await addAttachment(requestId);
     expect((await callAction(accountant, "submitRequest", { requestId }))[1]).toBeNull();
     const employeeApi = await apiAs("employee");
     expect((await callAction(employeeApi, "approveRequest", { approvalId: await waitingApprovalId(requestId) }))[1]).toBeNull();
