@@ -1,0 +1,179 @@
+"use client";
+
+import { Alert, App, Button, Form, Input, InputNumber, Modal, Radio, Table, Tag, Typography } from "antd";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+
+import { MoneyInput } from "@/modules/requests/components/money-input";
+import { formatDateTime } from "@/shared/libs/format.lib";
+import { formatVnd, maxVnd } from "@/shared/libs/money.lib";
+
+import { prepareVoucherAction } from "../finance.action";
+import { FINANCE_KIND_LABELS, PAYEE_TYPE_LABELS, PAYMENT_STATUS_META, VOUCHER_METHOD_LABELS } from "../finance.constant";
+import type { PayableRow } from "../finance.query";
+
+type Values = {
+  method: "CASH" | "TRANSFER";
+  payeeType: "EMPLOYEE" | "SUPPLIER" | "INDIVIDUAL";
+  payeeName: string;
+  payeeAddress?: string;
+  bankName?: string;
+  bankAccountNo?: string;
+  beneficiaryName?: string;
+  amount: string;
+  description: string;
+  attachedDocuments: number;
+};
+
+function VoucherModal({ row, onClose }: { row: PayableRow; onClose: () => void }) {
+  const router = useRouter();
+  const { message, modal } = App.useApp();
+  const [form] = Form.useForm<Values>();
+  const [saving, setSaving] = useState(false);
+  const method = Form.useWatch("method", form);
+  const payeeType = Form.useWatch("payeeType", form);
+  const remaining = maxVnd(BigInt(row.payableAmount ?? "0") - BigInt(row.committedAmount), 0n);
+
+  async function submit(values: Values) {
+    setSaving(true);
+    const [result, error] = await prepareVoucherAction({
+      requestId: row.id,
+      method: values.method,
+      payeeType: values.payeeType,
+      payeeName: values.payeeName,
+      payeeAddress: values.payeeAddress ?? null,
+      bankName: values.bankName ?? null,
+      bankAccountNo: values.bankAccountNo ?? null,
+      beneficiaryName: values.beneficiaryName ?? null,
+      amount: values.amount,
+      description: values.description,
+      attachedDocuments: values.attachedDocuments ?? 0,
+    });
+    setSaving(false);
+    if (error) return message.error(error.message);
+    if (result.warnings.length) modal.warning({ title: `Đã lập ${result.code}`, content: result.warnings.join("\n") });
+    else message.success(`Đã lập ${result.code}, chờ Kế toán trưởng và Giám đốc ký`);
+    onClose();
+    router.push(`/workspace/finance/vouchers/${result.id}`);
+  }
+
+  return (
+    <Modal
+      open
+      title={`Lập phiếu chi cho ${row.code}`}
+      width={680}
+      onCancel={onClose}
+      okText="Lập phiếu"
+      cancelText="Đóng"
+      confirmLoading={saving}
+      onOk={() => form.submit()}
+      destroyOnHidden
+    >
+      <Typography.Paragraph>
+        Phải chi {formatVnd(row.payableAmount)} · đã lập phiếu {formatVnd(row.committedAmount)} · còn được lập <b>{formatVnd(remaining)}</b>
+      </Typography.Paragraph>
+      <Form
+        form={form}
+        layout="vertical"
+        onFinish={submit}
+        initialValues={{
+          method: "TRANSFER",
+          payeeType: "EMPLOYEE",
+          payeeName: row.requesterName,
+          amount: remaining.toString(),
+          description: row.title,
+          attachedDocuments: 0,
+        }}
+      >
+        <Form.Item name="method" label="Hình thức chi">
+          <Radio.Group optionType="button" options={Object.entries(VOUCHER_METHOD_LABELS).map(([value, label]) => ({ value, label }))} />
+        </Form.Item>
+        <Form.Item name="payeeType" label="Người nhận">
+          <Radio.Group
+            options={Object.entries(PAYEE_TYPE_LABELS).map(([value, label]) => ({ value, label }))}
+            onChange={(e) => e.target.value === "EMPLOYEE" && form.setFieldValue("payeeName", row.requesterName)}
+          />
+        </Form.Item>
+        <div className="grid grid-cols-2 gap-x-3">
+          <Form.Item name="payeeName" label="Họ tên / tên đơn vị nhận tiền" rules={[{ required: true }]}>
+            <Input maxLength={200} disabled={payeeType === "EMPLOYEE"} />
+          </Form.Item>
+          <Form.Item name="payeeAddress" label="Địa chỉ / bộ phận">
+            <Input maxLength={300} />
+          </Form.Item>
+        </div>
+        {method === "TRANSFER" && payeeType === "EMPLOYEE" && (
+          <Alert className="mb-4" type="info" title="Chuyển vào tài khoản người đề nghị đã đăng ký (kèm đồng ý xử lý dữ liệu cá nhân)." />
+        )}
+        {method === "TRANSFER" && payeeType !== "EMPLOYEE" && (
+          <div className="grid grid-cols-3 gap-x-3">
+            <Form.Item name="bankName" label="Ngân hàng" rules={[{ required: true }]}>
+              <Input maxLength={200} />
+            </Form.Item>
+            <Form.Item name="bankAccountNo" label="Số tài khoản" rules={[{ required: true, pattern: /^[\d\s]{6,30}$/, message: "6–20 chữ số" }]}>
+              <Input maxLength={30} autoComplete="off" />
+            </Form.Item>
+            <Form.Item name="beneficiaryName" label="Tên người thụ hưởng" rules={[{ required: true }]}>
+              <Input maxLength={200} />
+            </Form.Item>
+          </div>
+        )}
+        <div className="grid grid-cols-3 gap-x-3">
+          <Form.Item name="amount" label="Số tiền chi" className="col-span-2" rules={[{ required: true }]}>
+            <MoneyInput max={remaining.toString()} />
+          </Form.Item>
+          <Form.Item name="attachedDocuments" label="Số chứng từ gốc kèm theo">
+            <InputNumber min={0} max={999} className="!w-full" />
+          </Form.Item>
+        </div>
+        <Form.Item name="description" label="Lý do chi" rules={[{ required: true }]}>
+          <Input maxLength={500} />
+        </Form.Item>
+      </Form>
+    </Modal>
+  );
+}
+
+export function PayablesTable({ rows }: { rows: PayableRow[] }) {
+  const [selected, setSelected] = useState<PayableRow | null>(null);
+  return (
+    <>
+      <Table
+        rowKey="id"
+        dataSource={rows}
+        scroll={{ x: 1000 }}
+        columns={[
+          { title: "Đơn", render: (_, r) => <Link href={`/workspace/finance/requests/${r.id}`}>{r.code}</Link>, width: 140 },
+          { title: "Nội dung", render: (_, r) => <>{r.title}<div className="text-xs text-gray-500">{r.requesterName} · {r.departmentName}</div></> },
+          { title: "Loại", width: 150, render: (_, r) => FINANCE_KIND_LABELS[r.kind] },
+          { title: "Phải chi", align: "right", width: 140, render: (_, r) => formatVnd(r.payableAmount) },
+          { title: "Đã chi", align: "right", width: 140, render: (_, r) => formatVnd(r.paidAmount) },
+          { title: "Đã lập phiếu", align: "right", width: 140, render: (_, r) => formatVnd(r.committedAmount) },
+          {
+            title: "Trạng thái",
+            width: 170,
+            render: (_, r) => (
+              <>
+                {r.paymentStatus && <Tag color={PAYMENT_STATUS_META[r.paymentStatus].color}>{PAYMENT_STATUS_META[r.paymentStatus].label}</Tag>}
+                {r.unverifiedInvoices > 0 && <Tag color="warning">{r.unverifiedInvoices} HĐ chưa tra cứu</Tag>}
+              </>
+            ),
+          },
+          { title: "Duyệt lúc", width: 140, render: (_, r) => formatDateTime(r.completedAt) },
+          {
+            key: "actions",
+            width: 120,
+            render: (_, r) =>
+              BigInt(r.committedAmount) < BigInt(r.payableAmount ?? "0") && (
+                <Button size="small" type="primary" onClick={() => setSelected(r)}>
+                  Lập phiếu chi
+                </Button>
+              ),
+          },
+        ]}
+      />
+      {selected && <VoucherModal row={selected} onClose={() => setSelected(null)} />}
+    </>
+  );
+}
