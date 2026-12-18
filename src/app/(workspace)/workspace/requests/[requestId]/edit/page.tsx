@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
-import { resubmitRequest, submitRequest } from "@/modules/approvals/approvals.action";
+import { previewRoute, resubmitRequest, submitRequest } from "@/modules/approvals/approvals.action";
 import { getLatestReturn } from "@/modules/approvals/approvals.query";
 import { CancelRequestButton } from "@/modules/approvals/components/cancel-request-button";
 import { ReturnNotice } from "@/modules/approvals/components/return-notice";
@@ -9,6 +9,7 @@ import { type ActiveRequestType, listActiveRequestTypes } from "@/modules/reques
 import { DeleteDraftButton } from "@/modules/requests/components/delete-draft-button";
 import { RequestForm } from "@/modules/requests/components/request-form";
 import { getDraftForEdit } from "@/modules/requests/requests.query";
+import { listUserOptions } from "@/modules/users/users.query";
 import { PageHeader } from "@/shared/components/ui/page-header";
 import { requireSession } from "@/shared/libs/session.lib";
 
@@ -19,8 +20,9 @@ export default async function EditDraftPage({ params }: PageProps<"/workspace/re
   const { user } = await requireSession();
   const draft = await getDraftForEdit(requestId, user.id);
   if (!draft) notFound();
+  const users = await listUserOptions({ excludeId: user.id });
 
-  if (draft.status === "NEEDS_INFO" && draft.snapshot) {
+  if (draft.status === "RETURNED" && draft.snapshot) {
     const returned = await getLatestReturn(draft.id);
     const type: ActiveRequestType = {
       id: draft.requestTypeId,
@@ -30,6 +32,8 @@ export default async function EditDraftPage({ params }: PageProps<"/workspace/re
       slaHours: draft.snapshot.slaHours,
       hasLineItems: draft.snapshot.hasLineItems,
       formSchema: draft.snapshot.formSchema,
+      defaultUrgency: draft.urgency,
+      requiresRequesterSignature: draft.snapshot.requiresRequesterSignature,
       steps: draft.snapshot.steps.map((s) => ({ requestTypeId: draft.requestTypeId, stepOrder: s.stepOrder, name: s.name })),
     };
     return (
@@ -41,7 +45,7 @@ export default async function EditDraftPage({ params }: PageProps<"/workspace/re
           extra={<CancelRequestButton requestId={draft.id} redirectTo={`/workspace/requests/${draft.id}`} />}
         />
         {returned && <ReturnNotice info={returned} />}
-        <RequestForm types={[type]} draft={draft} submitAction={resubmitRequest} resubmit />
+        <RequestForm types={[type]} draft={draft} users={users} submitAction={resubmitRequest} previewAction={previewRoute} resubmit />
       </>
     );
   }
@@ -50,7 +54,7 @@ export default async function EditDraftPage({ params }: PageProps<"/workspace/re
   return (
     <>
       <PageHeader title="Sửa đơn nháp" backHref="/workspace/requests" extra={<DeleteDraftButton requestId={draft.id} />} />
-      <RequestForm types={types} draft={draft} submitAction={submitRequest} />
+      <RequestForm types={types} draft={draft} users={users} submitAction={submitRequest} previewAction={previewRoute} />
     </>
   );
 }

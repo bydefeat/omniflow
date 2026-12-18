@@ -1,12 +1,13 @@
 import { readPage, readParam } from "@/shared/libs/list-params.lib";
 
-export type RequestStatus = "DRAFT" | "PENDING" | "NEEDS_INFO" | "APPROVED" | "REJECTED" | "CANCELLED";
+export type RequestStatus = "DRAFT" | "IN_REVIEW" | "RETURNED" | "APPROVED" | "COMPLETED" | "REJECTED" | "CANCELLED";
 
 export const REQUEST_STATUS_META: Record<RequestStatus, { label: string; color: string }> = {
   DRAFT: { label: "Nháp", color: "default" },
-  PENDING: { label: "Chờ duyệt", color: "processing" },
-  NEEDS_INFO: { label: "Cần bổ sung", color: "warning" },
+  IN_REVIEW: { label: "Đang duyệt", color: "processing" },
+  RETURNED: { label: "Bị trả lại", color: "warning" },
   APPROVED: { label: "Đã duyệt", color: "success" },
+  COMPLETED: { label: "Hoàn tất", color: "green" },
   REJECTED: { label: "Từ chối", color: "error" },
   CANCELLED: { label: "Đã hủy", color: "default" },
 };

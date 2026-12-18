@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { URGENCIES } from "@/modules/request-types/request-types.validation";
+
 export const MAX_QUANTITY = 99_999_999.99;
 export const MAX_AMOUNT = 9_999_999_999_999;
 
@@ -34,6 +36,8 @@ const draftFields = {
   title: z.string().trim().min(1, "Vui lòng nhập tiêu đề").max(200),
   reason: z.string().trim().min(1, "Vui lòng nhập lý do").max(5000),
   formData: z.record(z.string(), z.unknown()).default({}),
+  urgency: z.enum(URGENCIES).optional(),
+  followerIds: z.array(z.string().min(1)).max(20, "Tối đa 20 người theo dõi").default([]),
   items: z
     .array(lineItemInput)
     .max(100, "Tối đa 100 hạng mục")
@@ -60,6 +64,8 @@ export const attachmentUploadInput = z.object({
   requestId: z.string().min(1),
   file: z.instanceof(File),
 });
+
+export const cloneInput = z.object({ requestId: z.string().min(1) });
 
 export const attachmentIdInput = z.object({ attachmentId: z.string().min(1) });
 

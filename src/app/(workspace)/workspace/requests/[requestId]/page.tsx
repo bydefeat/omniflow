@@ -3,12 +3,15 @@ import { Button } from "antd";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { getApprovalTimeline, getLatestReturn } from "@/modules/approvals/approvals.query";
+import { getLatestReturn, getRequestDiscussion, getRequestFlow } from "@/modules/approvals/approvals.query";
 import { ApprovalTimeline } from "@/modules/approvals/components/approval-timeline";
-import { CancelRequestButton } from "@/modules/approvals/components/cancel-request-button";
+import { CancelRequestButton, WithdrawRequestButton } from "@/modules/approvals/components/cancel-request-button";
+import { RequestDiscussion } from "@/modules/approvals/components/request-discussion";
 import { ReturnNotice } from "@/modules/approvals/components/return-notice";
+import { CloneRequestButton } from "@/modules/requests/components/clone-request-button";
 import { RequestDetail } from "@/modules/requests/components/request-detail";
 import { getRequestDetail } from "@/modules/requests/requests.query";
+import { listUserOptions } from "@/modules/users/users.query";
 import { PageHeader } from "@/shared/components/ui/page-header";
 import { PrintButton } from "@/shared/components/ui/print-button";
 import { requireSession } from "@/shared/libs/session.lib";
@@ -20,10 +23,14 @@ export default async function RequestPage({ params }: PageProps<"/workspace/requ
   const { user } = await requireSession();
   const request = await getRequestDetail(requestId);
   if (!request || request.requesterId !== user.id) notFound();
-  const [timeline, returned] = await Promise.all([
-    getApprovalTimeline(requestId),
-    request.status === "NEEDS_INFO" ? getLatestReturn(requestId) : null,
+  const [flow, returned, discussion, users] = await Promise.all([
+    getRequestFlow(requestId),
+    request.status === "RETURNED" ? getLatestReturn(requestId) : null,
+    getRequestDiscussion(requestId),
+    listUserOptions({ excludeId: user.id }),
   ]);
+  if (!flow) notFound();
+  const open = request.status === "IN_REVIEW" || request.status === "RETURNED";
 
   return (
     <>
@@ -39,14 +46,16 @@ export default async function RequestPage({ params }: PageProps<"/workspace/requ
                 <Button type="primary">Tiếp tục soạn</Button>
               </Link>
             )}
-            {request.status === "NEEDS_INFO" && (
+            {request.status === "RETURNED" && (
               <Link href={`/workspace/requests/${request.id}/edit`}>
-                <Button type="primary">Bổ sung & gửi lại</Button>
+                <Button type="primary">Sửa & trình lại</Button>
               </Link>
             )}
-            {(request.status === "PENDING" || request.status === "NEEDS_INFO") && (
-              <CancelRequestButton requestId={request.id} />
+            {request.status === "IN_REVIEW" && <WithdrawRequestButton requestId={request.id} />}
+            {(request.status === "REJECTED" || request.status === "CANCELLED") && (
+              <CloneRequestButton requestId={request.id} />
             )}
+            {open && <CancelRequestButton requestId={request.id} />}
           </>
         }
       />
@@ -55,7 +64,17 @@ export default async function RequestPage({ params }: PageProps<"/workspace/requ
         <div className="lg:col-span-2">
           <RequestDetail request={request} />
         </div>
-        <ApprovalTimeline timeline={timeline} />
+        <div className="space-y-6">
+          <ApprovalTimeline flow={flow} />
+          {request.status !== "DRAFT" && (
+            <RequestDiscussion
+              requestId={request.id}
+              discussion={discussion}
+              users={users}
+              canEditFollowers
+            />
+          )}
+        </div>
       </div>
     </>
   );

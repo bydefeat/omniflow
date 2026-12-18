@@ -7,7 +7,7 @@ import { db } from "@/shared/libs/db.lib";
 import { escapeLike, PAGE_SIZE } from "@/shared/libs/list-params.lib";
 
 import type { RequestStatus } from "./requests.constant";
-import { attachments, requestItems, requestRevisions, requests } from "./requests.schema";
+import { attachments, requestFollowers, requestItems, requestRevisions, requests } from "./requests.schema";
 
 const attachmentColumns = {
   id: attachments.id,
@@ -35,7 +35,13 @@ async function loadChildren(requestId: string, { withRemoved }: { withRemoved: b
     db
       .select(attachmentColumns)
       .from(attachments)
-      .where(and(eq(attachments.requestId, requestId), withRemoved ? undefined : isNull(attachments.removedAt)))
+      .where(
+        and(
+          eq(attachments.requestId, requestId),
+          isNull(attachments.commentId),
+          withRemoved ? undefined : isNull(attachments.removedAt),
+        ),
+      )
       .orderBy(asc(attachments.uploadedAt)),
   ]);
   return { items, attachments: files };
@@ -50,6 +56,8 @@ export async function getDraftForEdit(requestId: string, userId: string) {
       reason: requests.reason,
       formData: requests.formData,
       status: requests.status,
+      urgency: requests.urgency,
+      code: requests.code,
       snapshot: requests.snapshot,
       typeName: requestTypes.name,
     })
@@ -59,11 +67,19 @@ export async function getDraftForEdit(requestId: string, userId: string) {
       and(
         eq(requests.id, requestId),
         eq(requests.requesterId, userId),
-        inArray(requests.status, ["DRAFT", "NEEDS_INFO"]),
+        inArray(requests.status, ["DRAFT", "RETURNED"]),
       ),
     );
   if (!request) return null;
-  return { ...request, ...(await loadChildren(requestId, { withRemoved: false })) };
+  const followers = await db
+    .select({ userId: requestFollowers.userId })
+    .from(requestFollowers)
+    .where(eq(requestFollowers.requestId, requestId));
+  return {
+    ...request,
+    followerIds: followers.map((f) => f.userId),
+    ...(await loadChildren(requestId, { withRemoved: false })),
+  };
 }
 
 export type DraftForEdit = NonNullable<Awaited<ReturnType<typeof getDraftForEdit>>>;
@@ -78,7 +94,12 @@ export async function getRequestDetail(requestId: string) {
       formData: requests.formData,
       totalAmount: requests.totalAmount,
       status: requests.status,
+      urgency: requests.urgency,
+      round: requests.round,
+      cancelReason: requests.cancelReason,
+      clonedFromId: requests.clonedFromId,
       submittedAt: requests.submittedAt,
+      resubmittedAt: requests.resubmittedAt,
       completedAt: requests.completedAt,
       createdAt: requests.createdAt,
       requesterId: requests.requesterId,
@@ -120,6 +141,8 @@ const listColumns = {
   status: requests.status,
   totalAmount: requests.totalAmount,
   submittedAt: requests.submittedAt,
+  urgency: requests.urgency,
+  round: requests.round,
   updatedAt: requests.updatedAt,
   requestTypeId: requests.requestTypeId,
   typeName: requestTypes.name,

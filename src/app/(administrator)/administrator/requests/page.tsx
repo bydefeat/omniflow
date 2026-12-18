@@ -28,7 +28,7 @@ export default async function AdminRequestsPage({ searchParams }: PageProps<"/ad
         types={types}
         basePath="/administrator/requests"
         showRequester
-        statuses={["PENDING", "NEEDS_INFO", "APPROVED", "REJECTED", "CANCELLED"]}
+        statuses={["IN_REVIEW", "RETURNED", "APPROVED", "COMPLETED", "REJECTED", "CANCELLED"]}
       />
     </>
   );

@@ -2,22 +2,25 @@
 
 import { and, count, eq, inArray, isNull, sql } from "drizzle-orm";
 
+import { recordAudit } from "@/modules/audit/audit.service";
 import { requestTypes } from "@/modules/request-types/request-types.schema";
+import { user } from "@/modules/users/users.schema";
 import { buildFormValidator, type FormField } from "@/modules/request-types/request-types.validation";
 import { ActionError, authedProcedure } from "@/shared/libs/action.lib";
 import { db } from "@/shared/libs/db.lib";
-import { deleteStoredFile, saveFile } from "@/shared/libs/storage.lib";
+import { deleteStoredFile, readStoredFile, saveFile } from "@/shared/libs/storage.lib";
 
 import {
   ATTACHMENT_MAX_BYTES,
   ATTACHMENT_MAX_COUNT,
   type RequestStatus,
 } from "./requests.constant";
-import { attachments, requestItems, requestRevisions, requests } from "./requests.schema";
+import { attachments, requestFollowers, requestItems, requestRevisions, requests } from "./requests.schema";
 import { isAllowedAttachmentName, resolveAttachmentType } from "./requests.service";
 import {
   attachmentIdInput,
   attachmentUploadInput,
+  cloneInput,
   type LineItemInput,
   requestDraftInput,
   requestDraftUpdateInput,
@@ -32,6 +35,7 @@ async function loadActiveType(requestTypeId: string) {
       id: requestTypes.id,
       formSchema: requestTypes.formSchema,
       hasLineItems: requestTypes.hasLineItems,
+      defaultUrgency: requestTypes.defaultUrgency,
     })
     .from(requestTypes)
     .where(and(eq(requestTypes.id, requestTypeId), eq(requestTypes.isActive, true)));
@@ -52,6 +56,14 @@ function parseDraftFormData(type: { formSchema: FormField[] }, formData: Record<
   return parsed.data as Record<string, unknown>;
 }
 
+async function replaceFollowers(tx: Tx, requestId: string, requesterId: string, followerIds: string[]) {
+  await tx.delete(requestFollowers).where(eq(requestFollowers.requestId, requestId));
+  const ids = [...new Set(followerIds)].filter((id) => id !== requesterId);
+  if (ids.length === 0) return;
+  const valid = await tx.select({ id: user.id }).from(user).where(inArray(user.id, ids));
+  if (valid.length) await tx.insert(requestFollowers).values(valid.map((u) => ({ requestId, userId: u.id })));
+}
+
 async function replaceItems(tx: Tx, requestId: string, items: LineItemInput[], hasLineItems: boolean) {
   await tx.delete(requestItems).where(eq(requestItems.requestId, requestId));
   if (hasLineItems && items.length > 0) {
@@ -66,6 +78,10 @@ async function replaceItems(tx: Tx, requestId: string, items: LineItemInput[], h
       })),
     );
   }
+  await replaceItemsTotal(tx, requestId, hasLineItems);
+}
+
+async function replaceItemsTotal(tx: Tx, requestId: string, hasLineItems: boolean) {
   await tx
     .update(requests)
     .set({
@@ -76,7 +92,7 @@ async function replaceItems(tx: Tx, requestId: string, items: LineItemInput[], h
     .where(eq(requests.id, requestId));
 }
 
-const EDITABLE: RequestStatus[] = ["DRAFT", "NEEDS_INFO"];
+const EDITABLE: RequestStatus[] = ["DRAFT", "RETURNED"];
 
 async function findOwnDraft(
   executor: Tx | typeof db,
@@ -111,9 +127,11 @@ export const createDraft = authedProcedure
           title: input.title,
           reason: input.reason,
           formData,
+          urgency: input.urgency ?? type.defaultUrgency,
         })
         .returning({ id: requests.id });
       await replaceItems(tx, created.id, input.items, type.hasLineItems);
+      await replaceFollowers(tx, created.id, ctx.user.id, input.followerIds);
       return created;
     });
   });
@@ -128,8 +146,12 @@ export const updateDraft = authedProcedure
 
     await db.transaction(async (tx) => {
       const draft = await findOwnDraft(tx, input.id, ctx.user.id, true, EDITABLE);
-      await tx.update(requests).set({ title: input.title, reason: input.reason, formData }).where(eq(requests.id, draft.id));
+      await tx
+        .update(requests)
+        .set({ title: input.title, reason: input.reason, formData, ...(input.urgency ? { urgency: input.urgency } : {}) })
+        .where(eq(requests.id, draft.id));
       await replaceItems(tx, draft.id, input.items, type.hasLineItems);
+      await replaceFollowers(tx, draft.id, ctx.user.id, input.followerIds);
     });
     return { id: input.id };
   });
@@ -250,4 +272,89 @@ export const deleteAttachment = authedProcedure
       return row.storageKey;
     });
     if (storageKey) await deleteStoredFile(storageKey);
+  });
+
+export const cloneRequest = authedProcedure
+  .createServerAction()
+  .input(cloneInput)
+  .handler(async ({ input, ctx }) => {
+    const [source] = await db
+      .select()
+      .from(requests)
+      .where(and(eq(requests.id, input.requestId), eq(requests.requesterId, ctx.user.id)));
+    if (!source) throw new ActionError("NOT_FOUND", "Không tìm thấy đơn của bạn");
+    if (source.status !== "REJECTED" && source.status !== "CANCELLED") {
+      throw new ActionError("CONFLICT", "Chỉ nhân bản được đơn bị từ chối hoặc đã hủy");
+    }
+    const type = await loadActiveType(source.requestTypeId);
+    const files = await db
+      .select()
+      .from(attachments)
+      .where(and(eq(attachments.requestId, source.id), isNull(attachments.removedAt), isNull(attachments.commentId)));
+    const copies: { file: (typeof files)[number]; key: string }[] = [];
+    for (const file of files) {
+      const data = await readStoredFile(file.storageKey).catch(() => null);
+      if (data) copies.push({ file, key: await saveFile(new Uint8Array(data)) });
+    }
+    try {
+      return await db.transaction(async (tx) => {
+        const [created] = await tx
+          .insert(requests)
+          .values({
+            requesterId: ctx.user.id,
+            requestTypeId: type.id,
+            departmentId: ctx.user.departmentId,
+            title: source.title,
+            reason: source.reason,
+            formData: source.formData,
+            urgency: source.urgency,
+            clonedFromId: source.id,
+          })
+          .returning({ id: requests.id });
+        const items = await tx
+          .select({
+            name: requestItems.name,
+            unit: requestItems.unit,
+            quantity: requestItems.quantity,
+            unitPrice: requestItems.unitPrice,
+          })
+          .from(requestItems)
+          .where(eq(requestItems.requestId, source.id))
+          .orderBy(requestItems.sortOrder);
+        if (type.hasLineItems && items.length) {
+          await tx.insert(requestItems).values(items.map((item, index) => ({ ...item, requestId: created.id, sortOrder: index + 1 })));
+        }
+        await replaceItemsTotal(tx, created.id, type.hasLineItems);
+        if (copies.length) {
+          await tx.insert(attachments).values(
+            copies.map(({ file, key }) => ({
+              requestId: created.id,
+              fileName: file.fileName,
+              storageKey: key,
+              mimeType: file.mimeType,
+              sizeBytes: file.sizeBytes,
+              uploadedById: ctx.user.id,
+            })),
+          );
+        }
+        const followers = await tx
+          .select({ userId: requestFollowers.userId })
+          .from(requestFollowers)
+          .where(eq(requestFollowers.requestId, source.id));
+        if (followers.length) {
+          await tx.insert(requestFollowers).values(followers.map((f) => ({ requestId: created.id, userId: f.userId })));
+        }
+        await recordAudit(tx, ctx.user, {
+          action: "REQUEST_CLONED",
+          targetType: "request",
+          targetId: created.id,
+          summary: `Nhân bản từ ${source.code} · ${source.title}`,
+          changes: { clonedFromId: source.id },
+        });
+        return created;
+      });
+    } catch (error) {
+      await Promise.all(copies.map((c) => deleteStoredFile(c.key)));
+      throw error;
+    }
   });

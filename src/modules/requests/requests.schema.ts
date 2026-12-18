@@ -1,38 +1,55 @@
 import { sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
   check,
   index,
-  uniqueIndex,
   integer,
   jsonb,
   numeric,
   pgEnum,
   pgTable,
+  primaryKey,
   text,
   timestamp,
+  uniqueIndex,
   varchar,
 } from "drizzle-orm/pg-core";
 
 import { departments } from "@/modules/departments/departments.schema";
-import { requestTypes } from "@/modules/request-types/request-types.schema";
-import type { FormField } from "@/modules/request-types/request-types.validation";
+import { requestTypes, requestUrgency } from "@/modules/request-types/request-types.schema";
+import type { ApprovalStepConfig, FormField } from "@/modules/request-types/request-types.validation";
 import { user } from "@/modules/users/users.schema";
 import { id, timestamps } from "@/shared/libs/schema.lib";
 
 export const requestStatus = pgEnum("request_status", [
   "DRAFT",
-  "PENDING",
-  "NEEDS_INFO",
+  "IN_REVIEW",
+  "RETURNED",
   "APPROVED",
+  "COMPLETED",
   "REJECTED",
   "CANCELLED",
 ]);
+
+export type RouteUser = { id: string; name: string };
+
+export type StepSnapshot = ApprovalStepConfig & { stepOrder: number };
+
+export type RouteStep = StepSnapshot & {
+  applies: boolean;
+  reason: string | null;
+  origin: "CONFIG" | "LIMIT" | "BUDGET";
+  candidates: RouteUser[];
+};
 
 export type RequestSnapshot = {
   formSchema: FormField[];
   hasLineItems: boolean;
   slaHours: number;
-  steps: { stepOrder: number; name: string; approverType: "MANAGER" | "ROLE"; approverRole: string | null }[];
+  allowOverBudget: boolean;
+  requiresRequesterSignature: boolean;
+  steps: StepSnapshot[];
+  route: RouteStep[];
 };
 
 export const requests = pgTable(
@@ -53,7 +70,12 @@ export const requests = pgTable(
     totalAmount: numeric({ precision: 18, scale: 2 }),
     snapshot: jsonb().$type<RequestSnapshot>(),
     status: requestStatus().notNull().default("DRAFT"),
+    urgency: requestUrgency().notNull().default("NORMAL"),
+    round: integer().notNull().default(0),
+    clonedFromId: text().references((): AnyPgColumn => requests.id, { onDelete: "set null" }),
+    cancelReason: varchar({ length: 500 }),
     submittedAt: timestamp({ withTimezone: true }),
+    resubmittedAt: timestamp({ withTimezone: true }),
     completedAt: timestamp({ withTimezone: true }),
     ...timestamps,
   },
@@ -64,7 +86,8 @@ export const requests = pgTable(
       "requests_code_after_submit",
       sql`(${t.status} = 'DRAFT') or (${t.code} is not null and ${t.submittedAt} is not null)`,
     ),
-    check("requests_snapshot_after_submit", sql`(${t.status} = 'DRAFT') = (${t.snapshot} is null)`),
+    check("requests_draft_has_no_snapshot", sql`${t.status} <> 'DRAFT' or ${t.snapshot} is null`),
+    check("requests_snapshot_after_submit", sql`${t.status} in ('DRAFT', 'CANCELLED') or ${t.snapshot} is not null`),
   ],
 );
 
@@ -92,6 +115,36 @@ export const requestItems = pgTable(
   ],
 );
 
+export const requestComments = pgTable(
+  "request_comments",
+  {
+    id: id(),
+    requestId: text()
+      .notNull()
+      .references(() => requests.id, { onDelete: "cascade" }),
+    authorId: text()
+      .notNull()
+      .references(() => user.id),
+    body: varchar({ length: 2000 }).notNull(),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index().on(t.requestId, t.createdAt)],
+);
+
+export const requestFollowers = pgTable(
+  "request_followers",
+  {
+    requestId: text()
+      .notNull()
+      .references(() => requests.id, { onDelete: "cascade" }),
+    userId: text()
+      .notNull()
+      .references(() => user.id),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.requestId, t.userId] }), index().on(t.userId)],
+);
+
 export const attachments = pgTable(
   "attachments",
   {
@@ -109,6 +162,7 @@ export const attachments = pgTable(
     uploadedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
     removedAt: timestamp({ withTimezone: true }),
     removedById: text().references(() => user.id),
+    commentId: text().references(() => requestComments.id, { onDelete: "cascade" }),
   },
   (t) => [
     index().on(t.requestId),
@@ -116,7 +170,7 @@ export const attachments = pgTable(
   ],
 );
 
-export type RevisionItem = { name: string; unit: string; quantity: string; unitPrice: string; amount: string | null };
+export type RevisionItem = Record<string, unknown>;
 export type RevisionAttachment = { id: string; fileName: string; sizeBytes: number };
 
 export const requestRevisions = pgTable(
@@ -133,6 +187,10 @@ export const requestRevisions = pgTable(
     totalAmount: numeric({ precision: 18, scale: 2 }),
     items: jsonb().$type<RevisionItem[]>().notNull(),
     attachments: jsonb().$type<RevisionAttachment[]>().notNull(),
+    sha256: varchar({ length: 64 }),
+    returnReason: varchar({ length: 1000 }),
+    signedById: text().references(() => user.id),
+    signedAt: timestamp({ withTimezone: true }),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex().on(t.requestId, t.revision)],

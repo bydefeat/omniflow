@@ -102,3 +102,58 @@ export function resolveAttachmentType(bytes: Uint8Array, fileName: string) {
   const kind = kindOf(fileName);
   return kind?.matches(bytes) ? kind.mimeType : null;
 }
+
+type RevisionLike = {
+  title: string;
+  reason: string;
+  formData: Record<string, unknown>;
+  totalAmount: string | null;
+  items: Record<string, unknown>[];
+  attachments: { id: string; fileName: string }[];
+};
+
+export type RevisionChange = { section: "Nội dung" | "Hạng mục" | "Tệp đính kèm"; label: string; before: string; after: string };
+
+const ITEM_KEY_LABELS: Record<string, string> = {
+  name: "Tên",
+  unit: "ĐVT",
+  quantity: "Số lượng",
+  unitPrice: "Đơn giá",
+  amount: "Thành tiền",
+};
+
+const ITEM_IGNORED_KEYS = new Set(["sortOrder"]);
+
+const show = (value: unknown) =>
+  value == null || value === "" ? "—" : typeof value === "object" ? JSON.stringify(value) : String(value);
+
+export function diffRevisions(prev: RevisionLike, next: RevisionLike, formSchema: FormField[]): RevisionChange[] {
+  const changes: RevisionChange[] = [];
+  const push = (section: RevisionChange["section"], label: string, before: string, after: string) => {
+    if (before !== after) changes.push({ section, label, before, after });
+  };
+  push("Nội dung", "Tiêu đề", prev.title, next.title);
+  push("Nội dung", "Lý do / giải trình", prev.reason, next.reason);
+  for (const field of formSchema) {
+    push("Nội dung", field.label, formatFieldValue(field, prev.formData[field.key]), formatFieldValue(field, next.formData[field.key]));
+  }
+  push("Nội dung", "Tổng tiền", show(prev.totalAmount), show(next.totalAmount));
+  const rows = Math.max(prev.items.length, next.items.length);
+  for (let i = 0; i < rows; i++) {
+    const before = prev.items[i];
+    const after = next.items[i];
+    if (!before || !after) {
+      push("Hạng mục", `Dòng ${i + 1}`, before ? show(before.name) : "—", after ? show(after.name) : "—");
+      continue;
+    }
+    const keys = new Set([...Object.keys(before), ...Object.keys(after)].filter((k) => !ITEM_IGNORED_KEYS.has(k)));
+    for (const key of keys) {
+      push("Hạng mục", `Dòng ${i + 1} · ${ITEM_KEY_LABELS[key] ?? key}`, show(before[key]), show(after[key]));
+    }
+  }
+  const beforeFiles = new Map(prev.attachments.map((a) => [a.id, a.fileName]));
+  const afterFiles = new Map(next.attachments.map((a) => [a.id, a.fileName]));
+  for (const [id, name] of beforeFiles) if (!afterFiles.has(id)) push("Tệp đính kèm", name, name, "Đã gỡ");
+  for (const [id, name] of afterFiles) if (!beforeFiles.has(id)) push("Tệp đính kèm", name, "—", "Thêm mới");
+  return changes;
+}
