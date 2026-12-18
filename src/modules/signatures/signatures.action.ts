@@ -5,17 +5,25 @@ import { authedProcedure, roleProcedure } from "@/shared/libs/action.lib";
 
 import {
   changeCertificatePin,
+  createAuthorization,
   issueOrganizationCertificate,
   issuePersonCertificate,
   removeSignatureImage,
+  revokeAuthorization,
   revokeCertificate,
+  saveSignerProfile,
+  setLegalRepresentative,
   setSignatureImage,
 } from "./signatures.service";
 import {
   activateCertificateInput,
+  authorizationInput,
   changePinInput,
+  legalRepresentativeInput,
+  revokeAuthorizationInput,
   revokeCertificateInput,
   signatureImageInput,
+  signerProfileInput,
 } from "./signatures.validation";
 
 const adminProcedure = roleProcedure(ROLES.ADMIN);
@@ -82,3 +90,32 @@ export const deleteOrganizationSeal = adminProcedure.createServerAction().handle
   await removeSignatureImage(actorOf(ctx), null);
   return true;
 });
+
+export const setOrganizationLegalRepresentative = adminProcedure
+  .createServerAction()
+  .input(legalRepresentativeInput)
+  .handler(async ({ input, ctx }) => setLegalRepresentative(actorOf(ctx), input.userId, input.title));
+
+export const saveSigningProfile = adminProcedure
+  .createServerAction()
+  .input(signerProfileInput)
+  .handler(async ({ input, ctx }) => {
+    await saveSignerProfile(actorOf(ctx), input.userId, input.title, input.isDeputy);
+    return true;
+  });
+
+export const createSigningAuthorization = adminProcedure
+  .createServerAction()
+  .input(authorizationInput, { type: "formData" })
+  .handler(async ({ input, ctx }) => {
+    await createAuthorization(actorOf(ctx), input);
+    return true;
+  });
+
+export const revokeSigningAuthorization = adminProcedure
+  .createServerAction()
+  .input(revokeAuthorizationInput)
+  .handler(async ({ input, ctx }) => {
+    await revokeAuthorization(actorOf(ctx), input.authorizationId, input.reason);
+    return true;
+  });

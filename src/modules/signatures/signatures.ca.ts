@@ -1,6 +1,5 @@
 import { createPrivateKey } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import path from "node:path";
 
 import { ActionError } from "@/shared/libs/action.lib";
 import { env } from "@/shared/libs/env.lib";
@@ -8,9 +7,9 @@ import { env } from "@/shared/libs/env.lib";
 import { ORGANIZATION_SHORT_NAME, ROOT_CA_NAME } from "./signatures.constant";
 import { type CertificateAuthority, createRootCa, pemToDer } from "./signatures.crypto";
 
-const caDir = () => path.resolve(env.DEFEAT_SIGNING_CA_DIR ?? path.join(process.cwd(), "signing-ca"));
-const certPath = () => path.join(caDir(), "root-ca.crt");
-const keyPath = () => path.join(caDir(), "root-ca.key");
+const caDir = () => env.DEFEAT_SIGNING_CA_DIR ?? "signing-ca";
+const certPath = () => `${caDir()}/root-ca.crt`;
+const keyPath = () => `${caDir()}/root-ca.key`;
 
 export function signingSecret() {
   if (!env.DEFEAT_SIGNING_SECRET) {

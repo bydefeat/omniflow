@@ -615,3 +615,94 @@ export async function verifyPdf(pdf: Uint8Array): Promise<VerifyResult> {
   }
   return result;
 }
+
+export async function saveSignerProfile(actor: AuditActor, userId: string, title: string, isDeputy: boolean) {
+  await db.transaction(async (tx) => {
+    await tx
+      .insert(signerProfiles)
+      .values({ userId, title, isDeputy })
+      .onConflictDoUpdate({ target: signerProfiles.userId, set: { title, isDeputy } });
+    await recordAudit(tx, actor, {
+      action: "SIGNER_PROFILE_UPDATED",
+      targetType: "user",
+      targetId: userId,
+      summary: `Chức danh ký: ${title}${isDeputy ? " (cấp phó, được ký KT.)" : ""}`,
+    });
+  });
+}
+
+export async function createAuthorization(
+  actor: AuditActor,
+  input: {
+    grantorId: string;
+    granteeId: string;
+    scope: "ORGANIZATION_SEAL" | "SIGN_ON_BEHALF";
+    validFrom: Date;
+    validTo: Date;
+    documentNumber: string;
+    file?: File;
+  },
+) {
+  if (input.grantorId === input.granteeId) throw new ActionError("UNPROCESSABLE_CONTENT", "Người ủy quyền và người được ủy quyền phải khác nhau");
+  if (input.validTo <= input.validFrom) throw new ActionError("UNPROCESSABLE_CONTENT", "Ngày hết hạn phải sau ngày hiệu lực");
+  if (input.scope === "ORGANIZATION_SEAL") {
+    const representative = await currentLegalRepresentative();
+    if (representative?.userId !== input.grantorId) {
+      throw new ActionError("UNPROCESSABLE_CONTENT", "Chỉ người đại diện theo pháp luật mới ủy quyền đóng dấu số của tổ chức");
+    }
+  }
+  let documentStorageKey: string | null = null;
+  if (input.file && input.file.size > 0) {
+    if (input.file.size > 10 * 1024 * 1024) throw new ActionError("PAYLOAD_TOO_LARGE", "Tệp văn bản ủy quyền tối đa 10 MB");
+    const bytes = new Uint8Array(await input.file.arrayBuffer());
+    if (Buffer.from(bytes.subarray(0, 5)).toString("latin1") !== "%PDF-") {
+      throw new ActionError("UNPROCESSABLE_CONTENT", "Văn bản ủy quyền phải là tệp PDF (bản scan hoặc bản ký số)");
+    }
+    documentStorageKey = await saveFile(bytes);
+  }
+  try {
+    await db.transaction(async (tx) => {
+      const [row] = await tx
+        .insert(signingAuthorizations)
+        .values({
+          grantorId: input.grantorId,
+          granteeId: input.granteeId,
+          scope: input.scope,
+          validFrom: input.validFrom,
+          validTo: input.validTo,
+          documentNumber: input.documentNumber,
+          documentStorageKey,
+          documentFileName: input.file?.name.slice(0, 255) ?? null,
+          createdById: actor.id,
+        })
+        .returning({ id: signingAuthorizations.id });
+      await recordAudit(tx, actor, {
+        action: "SIGNING_AUTHORIZATION_CREATED",
+        targetType: "user",
+        targetId: input.granteeId,
+        summary: `Ghi nhận văn bản ủy quyền số ${input.documentNumber} (${input.scope})`,
+        changes: { authorizationId: row.id, ...input, file: undefined },
+      });
+    });
+  } catch (error) {
+    if (documentStorageKey) await deleteStoredFile(documentStorageKey);
+    throw error;
+  }
+}
+
+export async function revokeAuthorization(actor: AuditActor, authorizationId: string, reason: string) {
+  await db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(signingAuthorizations)
+      .set({ status: "REVOKED", revokedAt: new Date(), revokedReason: reason.slice(0, 300) })
+      .where(and(eq(signingAuthorizations.id, authorizationId), eq(signingAuthorizations.status, "ACTIVE")))
+      .returning({ number: signingAuthorizations.documentNumber, granteeId: signingAuthorizations.granteeId });
+    if (!row) throw new ActionError("NOT_FOUND", "Ủy quyền không tồn tại hoặc đã thu hồi");
+    await recordAudit(tx, actor, {
+      action: "SIGNING_AUTHORIZATION_REVOKED",
+      targetType: "user",
+      targetId: row.granteeId,
+      summary: `Thu hồi ủy quyền số ${row.number}: ${reason}`,
+    });
+  });
+}
