@@ -25,7 +25,7 @@ test("lượt duyệt quá hạn SLA được nhắc đúng một lần, giao l�
     expect(await overdueNotices(lead.id)).toHaveLength(0);
 
     await sql`update approvals set due_at = now() - interval '1 hour' where id = ${approvalId}`;
-    expect(remind()).toMatch(/Đã nhắc [1-9]\d* lượt/);
+    expect(remind()).toMatch(/nhắc [1-9]\d* lượt/);
     expect(await overdueNotices(lead.id)).toHaveLength(1);
     remind();
     expect(await overdueNotices(lead.id)).toHaveLength(1);
@@ -35,6 +35,6 @@ test("lượt duyệt quá hạn SLA được nhắc đúng một lần, giao l�
     remind();
     expect(await overdueNotices(ceo.id)).toHaveLength(1);
   } finally {
-    await callAction(employee, "cancelRequest", { requestId });
+    await callAction(employee, "cancelRequest", { requestId, reason: "Dọn dữ liệu kiểm thử" });
   }
 });

@@ -63,7 +63,7 @@ test("tạo đơn có hạng mục, lưu nháp, đính kèm, gửi và duyệt �
     await expect(page).toHaveURL(/\/workspace\/requests$/);
     await expect(page.getByText(title)).toBeVisible();
     const [row] = await sql`select status, snapshot from requests where id = ${requestId}`;
-    expect(row.status).toBe("PENDING");
+    expect(row.status).toBe("IN_REVIEW");
     expect(row.snapshot.steps).toHaveLength(3);
   });
 
@@ -116,7 +116,7 @@ test("sửa cấu hình loại đơn không làm thay đổi đơn đang chờ d
 
     const [, stepsError] = await callAction(admin, "saveApprovalSteps", {
       requestTypeId: type.id,
-      steps: [{ name: "Chỉ CEO duyệt", approverType: "ROLE", approverRole: "ceo" }],
+      steps: [{ name: "Chỉ CEO duyệt", mode: "ANY", assignees: [{ kind: "ROLE", role: "ceo" }] }],
     });
     expect(stepsError?.code).toBe("PRECONDITION_FAILED");
 
@@ -134,6 +134,6 @@ test("sửa cấu hình loại đơn không làm thay đổi đơn đang chờ d
     expect(next.step_name).toBe("Kế toán kiểm tra chứng từ");
   } finally {
     await sql`update request_types set form_schema = ${sql.json(type.form_schema)}, has_line_items = ${type.has_line_items}, description = ${type.description} where id = ${type.id}`;
-    await callAction(employee, "cancelRequest", { requestId: draft!.id });
+    await callAction(employee, "cancelRequest", { requestId: draft!.id, reason: "Dọn dữ liệu kiểm thử" });
   }
 });

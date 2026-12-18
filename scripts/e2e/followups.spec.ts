@@ -43,7 +43,7 @@ test("người chỉ được ủy quyền vào được trang ủy quyền, ng�
     await cfoPage.context().close();
   } finally {
     await sql`delete from delegations where id = ${delegation.id}`;
-    if (requestId) await callAction(accountant, "cancelRequest", { requestId });
+    if (requestId) await callAction(accountant, "cancelRequest", { requestId, reason: "Dọn dữ liệu kiểm thử" });
   }
 });
 
@@ -161,7 +161,7 @@ test("danh sách lọc và phân trang ở server theo tham số trên URL", asy
     await expect(page.locator("tbody tr").filter({ hasText: marker })).toHaveCount(20);
     await page.goto(`/workspace/requests?q=${encodeURIComponent(marker)}&page=2`);
     await expect(page.locator("tbody tr").filter({ hasText: marker })).toHaveCount(3);
-    await page.goto(`/workspace/requests?q=${encodeURIComponent(marker)}&status=PENDING`);
+    await page.goto(`/workspace/requests?q=${encodeURIComponent(marker)}&status=IN_REVIEW`);
     await expect(page.getByText("0 đề xuất")).toBeVisible();
     await page.context().close();
 

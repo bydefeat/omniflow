@@ -56,8 +56,8 @@ test("kéo thả đổi thứ tự trường biểu mẫu và bước duyệt r�
         await callAction(admin, "saveApprovalSteps", {
           requestTypeId: typeId,
           steps: [
-            { name: "Bước Một", approverType: "MANAGER", approverRole: null },
-            { name: "Bước Hai", approverType: "ROLE", approverRole: "cfo" },
+            { name: "Bước Một", mode: "ONE", assignees: [{ kind: "MANAGER" }] },
+            { name: "Bước Hai", mode: "ANY", assignees: [{ kind: "ROLE", role: "cfo" }] },
           ],
         })
       )[1],

@@ -69,7 +69,7 @@ test("nhân viên gọi action quản trị đều bị từ chối", async () =
     ["createRequestType", { code: "HACK", name: "Hack", description: null, slaHours: 1, hasLineItems: false }],
     ["setRequestTypeActive", { id: "x", isActive: false }],
     ["saveFormSchema", { requestTypeId: "x", fields: [] }],
-    ["saveApprovalSteps", { requestTypeId: "x", steps: [{ name: "Hack", approverType: "MANAGER", approverRole: null }] }],
+    ["saveApprovalSteps", { requestTypeId: "x", steps: [{ name: "Hack", mode: "ONE", assignees: [{ kind: "MANAGER" }] }] }],
     ["reassignApproval", { approvalId: "x", approverId: "x" }],
     ["clearUserSignInLock", { userId: "x" }],
     ["adminCancelDelegation", { id: "x" }],

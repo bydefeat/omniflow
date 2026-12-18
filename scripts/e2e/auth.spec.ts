@@ -3,8 +3,8 @@ import { expect, request, test } from "@playwright/test";
 import { apiAs, BASE_URL, callAction, signIn, signInWithForm, sql, USERS } from "./helpers";
 
 test("chưa đăng nhập thì về trang đăng nhập kèm callbackURL", async ({ page }) => {
-  await page.goto("/workspace/requests?status=PENDING");
-  await expect(page).toHaveURL(/\/authentication\/sign-in\?callbackURL=%2Fworkspace%2Frequests%3Fstatus%3DPENDING/);
+  await page.goto("/workspace/requests?status=IN_REVIEW");
+  await expect(page).toHaveURL(/\/authentication\/sign-in\?callbackURL=%2Fworkspace%2Frequests%3Fstatus%3DIN_REVIEW/);
 });
 
 test("callbackURL chứa ký tự điều khiển không đưa người dùng ra trang ngoài", async ({ page }) => {

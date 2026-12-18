@@ -69,7 +69,7 @@ test("người duyệt nhận email khi có đơn chờ duyệt", async () => {
     const mail = await waitForMail((m) => m.to.includes(USERS.itLead.email) && decodeMailBody(m).includes(requestId));
     expect(decodeMailBody(mail)).toContain(`/workspace/approvals/${requestId}`);
   } finally {
-    await callAction(employee, "cancelRequest", { requestId });
+    await callAction(employee, "cancelRequest", { requestId, reason: "Dọn dữ liệu kiểm thử" });
   }
 });
 

@@ -34,7 +34,7 @@ test("người duyệt yêu cầu bổ sung, người làm đơn bổ sung rồi
       await page.context().close();
 
       const [request] = await sql`select status from requests where id = ${requestId}`;
-      expect(request.status).toBe("NEEDS_INFO");
+      expect(request.status).toBe("RETURNED");
       const [employeeRow] = await sql`select id from "user" where email = ${USERS.employee.email}`;
       const notices = await sql`
         select title from notifications where user_id = ${employeeRow.id} and type = 'REQUEST_RETURNED' and href like ${"%" + requestId}`;
@@ -60,7 +60,7 @@ test("người duyệt yêu cầu bổ sung, người làm đơn bổ sung rồi
       await page.context().close();
 
       const [request] = await sql`select status, reason from requests where id = ${requestId}`;
-      expect(request).toEqual({ status: "PENDING", reason: "Gặp khách hàng tại Đà Nẵng, đã bổ sung hóa đơn VAT" });
+      expect(request).toEqual({ status: "IN_REVIEW", reason: "Gặp khách hàng tại Đà Nẵng, đã bổ sung hóa đơn VAT" });
       const rounds = await sql`select step_order, result from approvals where request_id = ${requestId} order by created_at`;
       expect(rounds.map((r) => `${r.step_order}:${r.result}`)).toEqual(["1:APPROVED", "2:RETURNED", "1:WAITING"]);
       expect(await sql`select id from attachments where request_id = ${requestId}`).toHaveLength(1);
@@ -76,7 +76,7 @@ test("người duyệt yêu cầu bổ sung, người làm đơn bổ sung rồi
       expect(next.step_name).toBe("Giám đốc tài chính duyệt");
     });
   } finally {
-    await callAction(employee, "cancelRequest", { requestId });
+    await callAction(employee, "cancelRequest", { requestId, reason: "Dọn dữ liệu kiểm thử" });
   }
 });
 
@@ -96,7 +96,7 @@ test("đơn đang chờ bổ sung thì hủy được, gửi lại hai lần b�
   expect(secondError?.code).toBe("CONFLICT");
 
   expect((await callAction(itLead, "returnRequest", { approvalId: await waitingApprovalId(requestId), comment: "Lần 2" }))[1]).toBeNull();
-  expect((await callAction(employee, "cancelRequest", { requestId }))[1]).toBeNull();
+  expect((await callAction(employee, "cancelRequest", { requestId, reason: "Dọn dữ liệu kiểm thử" }))[1]).toBeNull();
   const [lead] = await sql`select id from "user" where email = ${USERS.itLead.email}`;
   const cancelled = await sql`
     select id from notifications where user_id = ${lead.id} and type = 'REQUEST_CANCELLED' and href like ${"%" + requestId}`;
@@ -154,6 +154,6 @@ test("tệp đã gửi chỉ bị gỡ mềm khi bổ sung, phiên bản trướ
     expect(download.status()).toBe(200);
     await page.context().close();
   } finally {
-    await callAction(employee, "cancelRequest", { requestId });
+    await callAction(employee, "cancelRequest", { requestId, reason: "Dọn dữ liệu kiểm thử" });
   }
 });

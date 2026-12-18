@@ -38,7 +38,7 @@ test("danh sách chờ duyệt, lịch sử duyệt và thông báo lọc, phân
     await expect(admin.getByText(/\d{2}\/\d{4}/).first()).toBeVisible();
     await admin.context().close();
   } finally {
-    await callAction(employee, "cancelRequest", { requestId });
+    await callAction(employee, "cancelRequest", { requestId, reason: "Dọn dữ liệu kiểm thử" });
   }
 });
 
@@ -64,7 +64,7 @@ test("lọc 'được ủy quyền duyệt thay' chỉ hiện lượt của ngư
     await expect(page.getByText("Không có đơn chờ duyệt khớp bộ lọc")).toBeVisible();
     await page.context().close();
   } finally {
-    await callAction(employee, "cancelRequest", { requestId });
+    await callAction(employee, "cancelRequest", { requestId, reason: "Dọn dữ liệu kiểm thử" });
     await sql`delete from delegations where id = ${delegation.id}`;
   }
 });
