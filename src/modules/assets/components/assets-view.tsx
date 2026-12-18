@@ -301,7 +301,7 @@ export function AssetsView({
                 {
                   key: "disposals",
                   label: `Thanh lý (${disposals.filter((d) => d.status === "SIGNED").length} chờ quyết định)`,
-                  children: <DisposalPanel rows={disposals} viewerId={viewerId} director={director} today={today} />,
+                  children: <DisposalPanel rows={disposals} viewerId={viewerId} director={director} />,
                 },
               ]
             : []),

@@ -704,3 +704,52 @@ export async function cancelRequestDocuments(tx: Tx, requestId: string, actorId:
     .returning({ id: outgoingDocuments.id });
   if (actorId) for (const doc of docs) await recordEvent(tx, { outgoingId: doc.id, actorId, action: "REQUEST_CANCELLED", comment: reason });
 }
+
+export type DecisionDocumentInput = {
+  subject: string;
+  articles: string[];
+  bases: string[];
+  receivers: string[];
+  signerId: string;
+  comment: string;
+};
+
+export async function createDecisionDocument(tx: Tx, input: DecisionDocumentInput) {
+  const [[signer], org] = await Promise.all([
+    tx.select({ role: user.role, departmentId: user.departmentId }).from(user).where(eq(user.id, input.signerId)),
+    getOrganization(tx),
+  ]);
+  const signerTitle = titleForRoles(signer.role);
+  const [created] = await tx
+    .insert(outgoingDocuments)
+    .values({
+      verifyCode: generateVerifyCode(vietnamYear()),
+      kind: "QUYET_DINH",
+      status: "SIGNING",
+      subject: input.subject.slice(0, 500),
+      content: { authority: `${signerTitle} ${org.name}`, bases: input.bases, articles: input.articles },
+      receivers: input.receivers,
+      departmentId: signer.departmentId,
+      drafterId: input.signerId,
+      signerId: input.signerId,
+      signerTitle,
+    })
+    .returning({ id: outgoingDocuments.id });
+  const version = await renderVersion(tx, created.id, { label: "Dự thảo quyết định trình ký", actorId: input.signerId, draft: false });
+  await recordEvent(tx, { outgoingId: created.id, actorId: input.signerId, action: "GENERATED", comment: input.comment, version: version.version });
+  return created;
+}
+
+export async function decisionDocumentLive(tx: Tx, documentId: string) {
+  const [doc] = await tx.select({ status: outgoingDocuments.status }).from(outgoingDocuments).where(eq(outgoingDocuments.id, documentId));
+  return !!doc && doc.status !== "CANCELLED" && doc.status !== "RECALLED";
+}
+
+export async function cancelDecisionDocument(tx: Tx, documentId: string, actorId: string, reason: string) {
+  const docs = await tx
+    .update(outgoingDocuments)
+    .set({ status: "CANCELLED" })
+    .where(and(eq(outgoingDocuments.id, documentId), sql`${outgoingDocuments.status} not in ('ISSUED', 'RECALLED', 'CANCELLED')`))
+    .returning({ id: outgoingDocuments.id });
+  for (const doc of docs) await recordEvent(tx, { outgoingId: doc.id, actorId, action: "REQUEST_CANCELLED", comment: reason });
+}

@@ -61,3 +61,18 @@ export async function onRecordsEnvelopeCancelled(tx: Tx, envelopeId: string) {
     .returning({ id: recordDestructions.id });
   if (destruction) await tx.update(caseFiles).set({ destructionId: null }).where(eq(caseFiles.destructionId, destruction.id));
 }
+
+export async function onDestructionDecisionIssued(tx: Tx, documentId: string, symbol: string, issuedOn: string) {
+  const [destruction] = await tx
+    .update(recordDestructions)
+    .set({ status: "DECIDED", decisionNumber: symbol.slice(0, 50), decisionDate: issuedOn })
+    .where(and(eq(recordDestructions.decisionDocumentId, documentId), eq(recordDestructions.status, "APPRAISED")))
+    .returning();
+  if (!destruction) return;
+  await tx.insert(notifications).values({
+    userId: destruction.createdById,
+    type: "REQUEST_PROGRESS",
+    title: `Đã ban hành QĐ ${symbol} hủy tài liệu ${destruction.code}, tổ chức hủy và lập biên bản`,
+    href: "/workspace/records/destructions",
+  });
+}

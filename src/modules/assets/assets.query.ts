@@ -2,6 +2,7 @@ import { and, asc, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import { departments } from "@/modules/departments/departments.schema";
+import { outgoingDocuments } from "@/modules/documents/documents.schema";
 import { requestTypes } from "@/modules/request-types/request-types.schema";
 import { requestItems, requests } from "@/modules/requests/requests.schema";
 import { signingEnvelopes } from "@/modules/signing/signing.schema";
@@ -356,6 +357,8 @@ export async function listDisposals() {
       disposalCost: assetDisposals.disposalCost,
       decisionNumber: assetDisposals.decisionNumber,
       decisionDate: assetDisposals.decisionDate,
+      decisionDocumentId: assetDisposals.decisionDocumentId,
+      decisionStatus: outgoingDocuments.status,
       envelopeId: assetDisposals.envelopeId,
       createdById: assetDisposals.createdById,
       createdByName: creator.name,
@@ -364,6 +367,7 @@ export async function listDisposals() {
     .from(assetDisposals)
     .innerJoin(assets, eq(assets.id, assetDisposals.assetId))
     .innerJoin(creator, eq(creator.id, assetDisposals.createdById))
+    .leftJoin(outgoingDocuments, eq(outgoingDocuments.id, assetDisposals.decisionDocumentId))
     .orderBy(desc(assetDisposals.createdAt))
     .limit(200);
 }

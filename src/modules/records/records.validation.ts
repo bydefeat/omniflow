@@ -54,12 +54,6 @@ export const destructionInput = z.object({
 
 export const destructionIdInput = z.object({ destructionId: z.string().min(1) });
 
-export const destructionDecisionInput = z.object({
-  destructionId: z.string().min(1),
-  decisionNumber: z.string().trim().min(3, "Nhập số quyết định").max(50),
-  decisionDate: z.iso.date("Chọn ngày quyết định"),
-});
-
 export const destroyInput = z.object({
   destructionId: z.string().min(1),
   destroyedOn: z.iso.date("Chọn ngày hủy"),

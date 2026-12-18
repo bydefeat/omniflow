@@ -132,6 +132,7 @@ export const recordDestructions = pgTable(
     envelopeId: text().references(() => signingEnvelopes.id),
     decisionNumber: varchar({ length: 50 }),
     decisionDate: date(),
+    decisionDocumentId: text().references(() => outgoingDocuments.id),
     decidedById: text().references(() => user.id),
     destroyedOn: date(),
     method: varchar({ length: 200 }),
@@ -143,6 +144,7 @@ export const recordDestructions = pgTable(
   },
   (t) => [
     index().on(t.envelopeId),
+    index().on(t.decisionDocumentId),
     check("record_destructions_council", sql`cardinality(${t.councilIds}) between 3 and 15`),
     check(
       "record_destructions_decided",

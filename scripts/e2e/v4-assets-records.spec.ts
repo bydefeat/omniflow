@@ -30,6 +30,17 @@ async function signStep(context: APIRequestContext, envelopeId: string) {
   expect(error).toBeNull();
 }
 
+async function signAndIssue(signer: APIRequestContext, documentId: string) {
+  const [doc] = await sql`select v.sha256 from document_versions v where v.document_id = ${documentId} order by v.version desc limit 1`;
+  expect((await callAction(signer, "signOutgoing", { id: documentId, pin: PIN, sha256: doc.sha256, accept: true }))[1]).toBeNull();
+  const [signed] = await sql`select v.sha256 from document_versions v where v.document_id = ${documentId} order by v.version desc limit 1`;
+  const [register] = await sql`select id from document_registers where direction = 'OUT' and year = ${Number(today().slice(0, 4))} limit 1`;
+  expect((await callAction(await apiAs("clerk"), "issueOutgoing", { id: documentId, registerId: register.id, sha256: signed.sha256, accept: true }))[1]).toBeNull();
+  const [issued] = await sql`select symbol, kind, status from outgoing_documents where id = ${documentId}`;
+  expect(issued).toMatchObject({ kind: "QUYET_DINH", status: "ISSUED" });
+  return issued.symbol as string;
+}
+
 test.beforeAll(async () => {
   office = await request.newContext({ baseURL: BASE_URL });
   expect((await signIn(office, OFFICE.email, OFFICE.password)).ok()).toBeTruthy();
@@ -73,7 +84,7 @@ test("TS1: thanh lý TSCĐ qua Ban thanh lý ký số, Tổng giám đốc quy�
   expect(handover?.code).toBe("CONFLICT");
 
   const ceo = await apiAs("ceo");
-  const decision = { disposalId: disposal!.id, decisionNumber: `${Date.now() % 1000}/QĐ-TGĐ`, decisionDate: today(), proceeds: "3500000", disposalCost: "200000" };
+  const decision = { disposalId: disposal!.id, proceeds: "3500000", disposalCost: "200000" };
   const [, early] = await callAction(ceo, "decideDisposal", decision);
   expect(early?.code).toBe("CONFLICT");
 
@@ -84,14 +95,19 @@ test("TS1: thanh lý TSCĐ qua Ban thanh lý ký số, Tổng giám đốc quy�
 
   const [, officeDecides] = await callAction(office, "decideDisposal", decision);
   expect(officeDecides?.code).toBe("FORBIDDEN");
-  const [decided, decideError] = await callAction<{ residual: string }>(ceo, "decideDisposal", decision);
+  const [decided, decideError] = await callAction<{ documentId: string }>(ceo, "decideDisposal", decision);
   expect(decideError).toBeNull();
+  const [, twice] = await callAction(ceo, "decideDisposal", decision);
+  expect(twice?.code).toBe("CONFLICT");
+  const [pending] = await sql`select status from asset_disposals where id = ${disposal!.id}`;
+  expect(pending.status).toBe("SIGNED");
+  const symbol = await signAndIssue(ceo, decided!.documentId);
   const charged = monthIndex(today()) - monthIndex("2025-01-10");
-  expect(decided!.residual).toBe(String(48_000_000 - 800_000 * charged));
+  const residual = String(48_000_000 - 800_000 * charged);
   const [after] = await sql`select status, disposed_at::text, holder_user_id from assets where id = ${asset.id}`;
   expect(after).toMatchObject({ status: "DISPOSED", disposed_at: today(), holder_user_id: null });
-  const [row] = await sql`select status, residual_value::text, proceeds::text from asset_disposals where id = ${disposal!.id}`;
-  expect(row).toMatchObject({ status: "COMPLETED", residual_value: decided!.residual, proceeds: "3500000" });
+  const [row] = await sql`select status, residual_value::text, proceeds::text, decision_number, decision_date::text from asset_disposals where id = ${disposal!.id}`;
+  expect(row).toMatchObject({ status: "COMPLETED", residual_value: residual, proceeds: "3500000", decision_number: symbol, decision_date: today() });
 
   const page = await browser.newPage({ storageState: await office.storageState() });
   await page.goto(`/workspace/assets/${asset.id}`);
@@ -198,7 +214,18 @@ test("TS3: kiểm kê tài sản, ghi thiếu, chênh lệch, Ban kiểm kê ký
   await page.goto(`/workspace/assets/inventories/${inventory!.id}`);
   await expect(page.getByText("Thiếu so với sổ sách").first()).toBeVisible();
   await expect(page.getByText("Đã hoàn tất")).toBeVisible();
+  await page.getByRole("button", { name: "Lập đề nghị xử lý" }).click();
+  await page.getByRole("button", { name: "Lập đề nghị", exact: true }).click();
+  await expect(page.getByText("Đã lập đề nghị xử lý tài sản thiếu")).toBeVisible();
   await page.close();
+  const [proposal] = await sql`select status, reason, council_ids from asset_disposals where asset_id = ${lines[0].asset_id} order by created_at desc limit 1`;
+  expect(proposal.status).toBe("SIGNING");
+  expect(proposal.reason).toContain(`Thiếu khi kiểm kê theo biên bản ${inventory!.code}`);
+  expect(proposal.council_ids).toEqual(council);
+  const [, repeat] = await callAction(office, "proposeMissingDisposals", { inventoryId: inventory!.id });
+  expect(repeat?.code).toBe("PRECONDITION_FAILED");
+  const [open] = await sql`select envelope_id from asset_disposals where asset_id = ${lines[0].asset_id} and status = 'SIGNING'`;
+  expect((await callAction(office, "cancelDisposal", { disposalId: (await sql`select id from asset_disposals where envelope_id = ${open.envelope_id}`)[0].id }))[1]).toBeNull();
 });
 
 test("LT1: nộp lưu lập Biên bản giao nhận kèm Mục lục hồ sơ, hai bên ký thì hồ sơ vào Lưu trữ", async ({ browser }) => {
@@ -281,7 +308,7 @@ test("LT2: hồ sơ hết hạn bảo quản qua Hội đồng, quyết định 
   });
   expect(error).toBeNull();
 
-  const decision = { destructionId: destruction!.id, decisionNumber: `${stamp}/QĐ-TGĐ`, decisionDate: today() };
+  const decision = { destructionId: destruction!.id };
   const ceo = await apiAs("ceo");
   const [, early] = await callAction(ceo, "decideDestruction", decision);
   expect(early?.code).toBe("CONFLICT");
@@ -296,7 +323,12 @@ test("LT2: hồ sơ hết hạn bảo quản qua Hội đồng, quyết định 
   expect(beforeDecision?.code).toBe("CONFLICT");
   const [, clerkDecides] = await callAction(clerk, "decideDestruction", decision);
   expect(clerkDecides?.code).toBe("FORBIDDEN");
-  expect((await callAction(ceo, "decideDestruction", decision))[1]).toBeNull();
+  const [decided, decideError] = await callAction<{ documentId: string }>(ceo, "decideDestruction", decision);
+  expect(decideError).toBeNull();
+  expect((await callAction(clerk, "destroyRecords", destroy))[1]?.code).toBe("CONFLICT");
+  const symbol = await signAndIssue(ceo, decided!.documentId);
+  const [decidedRow] = await sql`select status, decision_number, decision_date::text from record_destructions where id = ${destruction!.id}`;
+  expect(decidedRow).toMatchObject({ status: "DECIDED", decision_number: symbol, decision_date: today() });
   expect((await callAction(clerk, "destroyRecords", destroy))[1]).toBeNull();
 
   const files = await sql`select status, destruction_id from case_files where id in (${expiredA.id}, ${expiredB.id})`;

@@ -84,8 +84,6 @@ const vnd = z.string().regex(/^\d{1,15}$/, "Số tiền là số nguyên đồng
 
 export const disposalDecisionInput = z.object({
   disposalId: z.string().min(1),
-  decisionNumber: z.string().trim().min(3, "Nhập số quyết định").max(50),
-  decisionDate: z.iso.date("Chọn ngày quyết định"),
   proceeds: vnd,
   disposalCost: vnd,
 });

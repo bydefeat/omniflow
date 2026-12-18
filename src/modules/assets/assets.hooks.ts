@@ -1,10 +1,13 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 
 import { notifications } from "@/modules/notifications/notifications.schema";
 import { user } from "@/modules/users/users.schema";
 import type { db } from "@/shared/libs/db.lib";
 
+import { formatVnd } from "@/shared/libs/money.lib";
+
 import { COUNT_RESULT_META } from "./assets.constant";
+import { depreciableOf } from "./assets.query";
 import {
   assetDisposals,
   assetEvents,
@@ -14,7 +17,7 @@ import {
   assetInventoryLines,
   assets,
 } from "./assets.schema";
-import { countDiscrepancy } from "./assets.service";
+import { countDiscrepancy, residualAt } from "./assets.service";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -80,6 +83,27 @@ async function completeInventory(tx: Tx, envelopeId: string, actorId: string) {
     .returning();
   if (!inventory) return;
   const lines = await tx.select().from(assetInventoryLines).where(eq(assetInventoryLines.inventoryId, inventory.id));
+  const damaged = lines.filter((l) => l.result === "DAMAGED").map((l) => l.assetId);
+  if (damaged.length) {
+    await tx
+      .update(assets)
+      .set({ status: "BROKEN" })
+      .where(and(inArray(assets.id, damaged), inArray(assets.status, ["IN_USE", "IN_STOCK"])));
+    const managers = await tx
+      .select({ id: user.id })
+      .from(user)
+      .where(and(sql`${user.role} ~ '(^|,) *office_manager *(,|$)'`, sql`${user.banned} is not true`));
+    if (managers.length) {
+      await tx.insert(notifications).values(
+        managers.map((m) => ({
+          userId: m.id,
+          type: "REQUEST_PROGRESS" as const,
+          title: `Kiểm kê ${inventory.code}: ${damaged.length} tài sản hư hỏng, đã chuyển trạng thái Hỏng, chờ sửa`,
+          href: `/workspace/assets/inventories/${inventory.id}`,
+        })),
+      );
+    }
+  }
   if (lines.length) {
     await tx.insert(assetEvents).values(
       lines.map((line) => ({
@@ -117,4 +141,33 @@ async function completeDisposalMinutes(tx: Tx, envelopeId: string) {
       href: "/workspace/assets?tab=disposals",
     })),
   );
+}
+
+export async function onDisposalDecisionIssued(tx: Tx, documentId: string, symbol: string, issuedOn: string, actorId: string) {
+  const [disposal] = await tx
+    .select()
+    .from(assetDisposals)
+    .where(and(eq(assetDisposals.decisionDocumentId, documentId), eq(assetDisposals.status, "SIGNED")))
+    .for("update");
+  if (!disposal) return;
+  const [asset] = await tx.select().from(assets).where(eq(assets.id, disposal.assetId)).for("update");
+  const residual = residualAt(depreciableOf(asset), issuedOn);
+  await tx
+    .update(assetDisposals)
+    .set({ status: "COMPLETED", decisionNumber: symbol.slice(0, 50), decisionDate: issuedOn, residualValue: residual.toString() })
+    .where(eq(assetDisposals.id, disposal.id));
+  await tx.update(assets).set({ status: "DISPOSED", disposedAt: issuedOn, holderUserId: null }).where(eq(assets.id, asset.id));
+  await tx.insert(assetEvents).values({
+    assetId: asset.id,
+    action: "DISPOSED",
+    fromUserId: asset.holderUserId,
+    actorId,
+    note: `QĐ ${symbol} ngày ${issuedOn.split("-").reverse().join("/")}; giá trị còn lại ${formatVnd(residual)}; thu ${formatVnd(disposal.proceeds ?? "0")}; chi ${formatVnd(disposal.disposalCost ?? "0")}`,
+  });
+  await tx.insert(notifications).values({
+    userId: disposal.createdById,
+    type: "REQUEST_PROGRESS",
+    title: `Đã ban hành QĐ ${symbol} thanh lý ${asset.code}, tài sản đã ghi giảm`,
+    href: "/workspace/assets?tab=disposals",
+  });
 }

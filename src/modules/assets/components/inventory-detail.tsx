@@ -9,7 +9,7 @@ import { PageHeader } from "@/shared/components/ui/page-header";
 import { formatDate } from "@/shared/libs/format.lib";
 import { formatVnd } from "@/shared/libs/money.lib";
 
-import { cancelInventory, recordCountLine, submitInventory } from "../assets.action";
+import { cancelInventory, proposeMissingDisposals, recordCountLine, submitInventory } from "../assets.action";
 import { ASSET_STATUS_META, COUNT_RESULT_META, type CountResult, INVENTORY_STATUS_META } from "../assets.constant";
 import type { InventoryDetail } from "../assets.query";
 import { countDiscrepancy } from "../assets.service";
@@ -25,6 +25,7 @@ export function InventoryDetailView({ detail, manager, viewerId }: { detail: Inv
   const editable = inventory.status === "COUNTING";
   const pending = detail.lines.filter((l) => !l.result).length;
   const issues = detail.lines.filter((l) => countDiscrepancy(l)).length;
+  const missing = detail.lines.filter((l) => l.result === "MISSING").length;
 
   async function save(line: Line, result: CountResult) {
     const [, error] = await recordCountLine({
@@ -64,6 +65,17 @@ export function InventoryDetailView({ detail, manager, viewerId }: { detail: Inv
               <Button type="primary" loading={busy} disabled={pending > 0} onClick={() => run(() => submitInventory({ inventoryId: inventory.id }), "Đã lập biên bản và gửi Ban kiểm kê ký")}>
                 Chốt và trình ký biên bản
               </Button>
+            )}
+            {inventory.status === "COMPLETED" && manager && missing > 0 && (
+              <Popconfirm
+                title={`Lập đề nghị xử lý ${missing} tài sản thiếu?`}
+                description="Mỗi tài sản thiếu được lập một hồ sơ thanh lý, Ban kiểm kê ký biên bản, Tổng giám đốc quyết định."
+                okText="Lập đề nghị"
+                cancelText="Không"
+                onConfirm={() => run(() => proposeMissingDisposals({ inventoryId: inventory.id }), "Đã lập đề nghị xử lý tài sản thiếu")}
+              >
+                <Button loading={busy}>Lập đề nghị xử lý</Button>
+              </Popconfirm>
             )}
             {(editable || inventory.status === "SIGNING") && inventory.createdById === viewerId && (
               <Popconfirm title="Hủy phiên kiểm kê?" okText="Hủy phiên" cancelText="Không" onConfirm={() => run(() => cancelInventory({ inventoryId: inventory.id }), "Đã hủy phiên kiểm kê")}>

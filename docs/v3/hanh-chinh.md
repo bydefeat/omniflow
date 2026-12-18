@@ -113,13 +113,13 @@ Phân hệ này thay ba việc mà văn phòng công ty thường làm bằng s�
 - Quản lý tài sản lập phiên kiểm kê: nội dung, ngày kiểm kê, phạm vi (một bộ phận hoặc toàn công ty), Ban kiểm kê (người đầu tiên là trưởng ban). Hệ thống chụp lại sổ sách lúc lập: trạng thái, người giữ, giá trị còn lại theo lịch khấu hao.
 - Ban kiểm kê hoặc quản lý tài sản ghi kết quả từng tài sản: "Có, dùng tốt", "Có, hư hỏng", "Không thấy" và tình trạng. Chênh lệch được đánh dấu: thiếu; hư hỏng mà sổ ghi đang dùng; sổ ghi hỏng mà thực tế dùng tốt.
 - Ghi đủ kết quả thì "Chốt và trình ký": hệ thống dựng PDF "Biên bản kiểm kê tài sản" (A4 ngang, bảng sổ sách so thực tế, tổng hợp, chênh lệch) và tạo hồ sơ trình ký, các thành viên ký lần lượt. Ký xong thì phiên `COMPLETED` và mỗi tài sản có sự kiện `COUNTED`. Hủy trình ký thì phiên quay lại bước ghi kết quả.
-- Kiểm kê không tự đổi trạng thái tài sản; xử lý chênh lệch (báo hỏng, thanh lý, quy trách nhiệm) làm tiếp bằng các chức năng sẵn có.
+- Xử lý chênh lệch khi Ban kiểm kê ký xong: tài sản "Có, hư hỏng" đang dùng hoặc trong kho tự chuyển "Hỏng, chờ sửa" và Quản lý hành chính (`office_manager`) nhận thông báo. Với tài sản "Không thấy", quản lý tài sản bấm "Lập đề nghị xử lý" trên phiên kiểm kê: mỗi tài sản thiếu được lập một hồ sơ thanh lý (lý do "Thiếu khi kiểm kê theo biên bản ...", hình thức "Khác", Ban thanh lý là Ban kiểm kê) rồi đi tiếp luồng thanh lý dưới đây. Tài sản đã có hồ sơ thanh lý đang mở, đã thanh lý hoặc đang bàn giao thì bỏ qua. Quy trách nhiệm bồi thường chưa làm.
 
 **Thanh lý qua Ban thanh lý** (v4)
 - Mẫu tham khảo 02-TSCĐ "Biên bản thanh lý TSCĐ" Phụ lục 3 Thông tư 200/2014/TT-BTC. Thẩm quyền quyết định thanh lý theo điều lệ, quy chế tài chính của công ty; OmniFlow giao cho Tổng giám đốc (`ceo`) hoặc admin.
 - Quản lý tài sản bấm "Đề nghị thanh lý" trên trang tài sản: lý do, hình thức, Ban thanh lý. Hệ thống tính hao mòn lũy kế và giá trị còn lại đến hiện tại, dựng PDF biên bản và gửi Ban thanh lý ký. Mỗi tài sản chỉ có một hồ sơ thanh lý đang mở (chỉ mục duy nhất có điều kiện); trong lúc đó tài sản không bàn giao, không đổi trạng thái được.
-- Ban thanh lý ký đủ thì hồ sơ chờ quyết định và Tổng giám đốc nhận thông báo. Tổng giám đốc ghi số, ngày quyết định, số thu và chi phí thanh lý. Hệ thống tính lại giá trị còn lại đến tháng trước tháng quyết định, chuyển tài sản `DISPOSED`, ghi `disposed_at`, ghi sự kiện `DISPOSED`. Từ tháng quyết định tài sản thôi trích khấu hao.
-- Nếu một kỳ khấu hao đã khóa sổ có trích cho tài sản ở tháng bằng hoặc sau tháng quyết định thì hệ thống chặn, yêu cầu chọn ngày quyết định sau kỳ đó.
+- Ban thanh lý ký đủ thì hồ sơ chờ quyết định và Tổng giám đốc nhận thông báo. Tổng giám đốc bấm "Quyết định", nhập số thu và chi phí thanh lý: hệ thống sinh văn bản đi loại Quyết định (`QUYET_DINH`, trạng thái `SIGNING`, Tổng giám đốc là người ký, liên kết qua `asset_disposals.decision_document_id`). Tổng giám đốc ký số, văn thư cấp số và ban hành như mọi văn bản đi. Lúc ban hành hệ thống lấy số ký hiệu và ngày ban hành làm số, ngày quyết định, tính giá trị còn lại đến tháng trước tháng ban hành, chuyển hồ sơ `COMPLETED`, tài sản `DISPOSED`, ghi `disposed_at`, ghi sự kiện `DISPOSED` và báo người lập hồ sơ. Từ tháng ban hành tài sản thôi trích khấu hao.
+- Nếu một kỳ khấu hao đã khóa sổ có trích cho tài sản ở tháng hiện tại hoặc sau đó thì hệ thống chặn lập quyết định. Đã có dự thảo quyết định còn hiệu lực thì không lập thêm; người lập hủy hồ sơ thanh lý thì dự thảo chưa ban hành bị hủy theo. Hồ sơ cũ đã có số quyết định nhập tay giữ nguyên.
 - TSCĐ không còn thanh lý trực tiếp bằng "Đổi trạng thái". CCDC vẫn đổi thẳng sang "Thanh lý" kèm lý do (ghi `disposed_at` là ngày hiện tại).
 
 ## 3. Lập hồ sơ và nộp lưu (`src/modules/records`), theo Chương IV Nghị định 30/2020/NĐ-CP
@@ -146,7 +146,7 @@ Phân hệ này thay ba việc mà văn phòng công ty thường làm bằng s�
 - Căn cứ: Luật Lưu trữ số 33/2024/QH15 (hiệu lực từ 01/7/2025) về xác định giá trị tài liệu, Hội đồng xác định giá trị tài liệu và hủy tài liệu hết giá trị; chưa đối chiếu số điều của Luật mới. Luật Lưu trữ 2011 trước đây quy định tại Điều 18 và Điều 28.
 - Hạn bảo quản: tính từ ngày 01/01 của năm sau năm công việc kết thúc (`closed_at`). Ví dụ hồ sơ kết thúc năm 2015, 10 năm thì hết hạn từ 01/01/2026. Đây là cách hiểu "tính từ năm công việc kết thúc" của Thông tư 10/2022/TT-BNV.
 - Trang "Hồ sơ hết hạn, tiêu hủy" (`/workspace/records/destructions`, cho văn thư và Tổng giám đốc) liệt kê hồ sơ đã nộp lưu, hết hạn bảo quản, chưa vào đợt xét hủy nào. Hồ sơ "Vĩnh viễn" không bao giờ xuất hiện, và CSDL chặn bằng ràng buộc `case_files_permanent_kept`.
-- Quy trình: văn thư chọn hồ sơ, ghi lý do, chọn Hội đồng (người đầu là Chủ tịch, người cuối là Thư ký, tối thiểu 3 người) → hệ thống dựng "Biên bản họp Hội đồng xác định giá trị tài liệu" kèm "Danh mục hồ sơ, tài liệu hết giá trị" và gửi Hội đồng ký số → Tổng giám đốc ghi số, ngày quyết định hủy → văn thư ghi ngày hủy, phương thức hủy → hồ sơ chuyển `DESTROYED`.
+- Quy trình: văn thư chọn hồ sơ, ghi lý do, chọn Hội đồng (người đầu là Chủ tịch, người cuối là Thư ký, tối thiểu 3 người) → hệ thống dựng "Biên bản họp Hội đồng xác định giá trị tài liệu" kèm "Danh mục hồ sơ, tài liệu hết giá trị" và gửi Hội đồng ký số → Tổng giám đốc bấm "Quyết định hủy", hệ thống sinh văn bản đi Quyết định hủy tài liệu (`record_destructions.decision_document_id`), Tổng giám đốc ký số, văn thư cấp số và ban hành; lúc ban hành đợt xét hủy chuyển `DECIDED` với số, ngày của văn bản → văn thư ghi ngày hủy, phương thức hủy → hồ sơ chuyển `DESTROYED`.
 - Hồ sơ đã hủy giữ lại thông tin mô tả (bia mộ): số, tiêu đề, thời hạn, đơn vị, danh sách văn bản, số và ngày quyết định, ngày hủy. Trang hồ sơ hiện cảnh báo "đã bị tiêu hủy", văn bản trong hồ sơ không còn liên kết. "Biên bản về việc hủy tài liệu hết giá trị" in tại `/api/records/destructions/{id}/pdf`.
 
 ## Phân quyền và điều hướng
@@ -171,7 +171,7 @@ Phân hệ này thay ba việc mà văn phòng công ty thường làm bằng s�
   - B2: đơn xe bị trả lại, sửa trực tiếp trên đơn bị chặn, "Sửa lịch xe" vào giờ đã có người đặt bị từ chối, dời giờ thành công thì nhả giờ cũ, gửi lại, duyệt, lập lệnh có đổi xe, xem PDF và kiểm tra quyền, ghi nhật trình với dữ liệu sai rồi dữ liệu đúng, báo cáo tháng;
   - B3: quản lý hành chính đặt xe thì đơn chuyển lên Tổng giám đốc và không tự duyệt được;
   - B4: lưới giờ trên màn 390px.
-- E2E `scripts/e2e/v4-assets-records.spec.ts`: thanh lý qua hội đồng (TS1), khấu hao tháng, khóa sổ, CSV (TS2), kiểm kê (TS3), biên bản giao nhận nộp lưu (LT1), tiêu hủy hồ sơ hết hạn và chặn hồ sơ vĩnh viễn (LT2). HC4 trong `v3-office.spec.ts` ký thêm biên bản giao nhận.
+- E2E `scripts/e2e/v4-assets-records.spec.ts`: thanh lý qua hội đồng, Quyết định sinh thành văn bản đi, ký và ban hành thì ghi giảm (TS1), khấu hao tháng, khóa sổ, CSV (TS2), kiểm kê và lập đề nghị xử lý tài sản thiếu (TS3), biên bản giao nhận nộp lưu (LT1), tiêu hủy hồ sơ hết hạn qua Quyết định ban hành từ văn bản đi và chặn hồ sơ vĩnh viễn (LT2). HC4 trong `v3-office.spec.ts` ký thêm biên bản giao nhận.
 - E2E `scripts/e2e/v3-office.spec.ts` gồm 4 kịch bản:
   - đặt phòng, đặt trùng, vượt sức chứa, hủy;
   - đặt xe → đơn `VEHICLE` → duyệt / từ chối;
@@ -183,12 +183,19 @@ Phân hệ này thay ba việc mà văn phòng công ty thường làm bằng s�
 - Lái xe chưa là tài khoản: lái xe không tự ghi nhật trình trên điện thoại được, người dùng xe hoặc hành chính ghi thay. Nhật trình ghi nhiên liệu bằng tiền nên so định mức theo giá nhiên liệu nhập trên báo cáo, chưa lưu số lít. Chưa xuất báo cáo xe ra Excel.
 - Lưới giờ chưa kéo thả để đặt hay dời lịch.
 - Khấu hao chưa tính theo ngày trong tháng tăng/giảm, chưa có phương pháp số dư giảm dần hay theo sản lượng, chưa kiểm khung thời gian khấu hao theo Phụ lục 1 Thông tư 45, chưa có đánh giá lại hay nâng cấp làm tăng nguyên giá, chưa sinh bút toán (Nợ 627/641/642, Có 214).
-- Mỗi hồ sơ thanh lý chỉ gồm một tài sản. Kiểm kê chưa tự xử lý chênh lệch (ghi giảm tài sản thiếu, quy trách nhiệm bồi thường).
+- Mỗi hồ sơ thanh lý chỉ gồm một tài sản. Kiểm kê chưa quy trách nhiệm bồi thường tài sản thiếu.
 - Mục lục hồ sơ nộp lưu ghi thời gian tài liệu theo năm của hồ sơ, chưa theo ngày văn bản sớm nhất và muộn nhất. Chưa có Mục lục hồ sơ của toàn phông lưu trữ, chưa có nộp lưu lịch sử vào Lưu trữ lịch sử.
 - Chưa theo dõi thời hạn lưu giữ chính hồ sơ về việc hủy tài liệu.
-- Chưa sinh văn bản Quyết định thanh lý, Quyết định hủy tài liệu qua module văn bản đi; số quyết định đang nhập tay.
+- Kỳ khấu hao khóa sổ giữa lúc lập và lúc ban hành Quyết định thanh lý không chặn ban hành; giá trị còn lại vẫn tính theo lịch khấu hao đến tháng ban hành.
 
 ## Thay đổi CSDL v4 (chưa có migration, điều phối viên sinh)
+- Quyết định thanh lý, quyết định hủy sinh qua văn bản đi:
+  ```sql
+  ALTER TABLE asset_disposals ADD COLUMN decision_document_id text REFERENCES outgoing_documents(id);
+  CREATE INDEX asset_disposals_decision_document_id_index ON asset_disposals (decision_document_id);
+  ALTER TABLE record_destructions ADD COLUMN decision_document_id text REFERENCES outgoing_documents(id);
+  CREATE INDEX record_destructions_decision_document_id_index ON record_destructions (decision_document_id);
+  ```
 - `assets.disposed_at date` + ràng buộc `assets_disposed_at`: `(status = 'DISPOSED') = (disposed_at is not null)`. Cần điền dữ liệu cũ trước khi thêm ràng buộc:
   `UPDATE assets SET disposed_at = (updated_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date WHERE status = 'DISPOSED' AND disposed_at IS NULL;`
 - Enum mới: `asset_depreciation_run_status`, `asset_inventory_status`, `asset_count_result`, `asset_disposal_status`, `archive_transfer_status`, `record_destruction_status`. Thêm giá trị: `asset_event_action` + `COUNTED`, `DISPOSED`; `case_file_status` + `DESTROYED`.
