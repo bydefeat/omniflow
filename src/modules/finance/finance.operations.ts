@@ -51,6 +51,7 @@ import {
   vnd,
 } from "./finance.ledger";
 import { acceptanceOf } from "./finance.links";
+import { voucherContentHash } from "./finance.journal";
 import {
   advances,
   budgetLedger,
@@ -747,12 +748,13 @@ export async function signVoucher(tx: Tx, actor: Actor, voucherId: string, slot:
     if (!actor.roles.includes("ceo")) authorizationId = (await activeAuthorization(tx, actor.id, "DIRECTOR", amount)).id;
   }
   const otherSigned = slot === "CHIEF" ? voucher.directorSignedById : voucher.chiefSignedById;
+  const contentHash = voucherContentHash(voucher);
   await tx
     .update(paymentVouchers)
     .set({
       ...(slot === "CHIEF"
-        ? { chiefSignedById: actor.id, chiefSignedAt: now, chiefAuthorizationId: authorizationId, chiefSignMethod: method }
-        : { directorSignedById: actor.id, directorSignedAt: now, directorAuthorizationId: authorizationId, directorSignMethod: method }),
+        ? { chiefSignedById: actor.id, chiefSignedAt: now, chiefAuthorizationId: authorizationId, chiefSignMethod: method, chiefContentHash: contentHash }
+        : { directorSignedById: actor.id, directorSignedAt: now, directorAuthorizationId: authorizationId, directorSignMethod: method, directorContentHash: contentHash }),
       status: otherSigned ? "APPROVED" : "DRAFT",
     })
     .where(eq(paymentVouchers.id, voucherId));

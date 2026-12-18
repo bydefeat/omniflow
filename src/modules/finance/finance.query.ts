@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, ne, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, or, type SQL, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import { getActorContext } from "@/modules/approvals/approvals.query";
@@ -12,6 +12,7 @@ import { db } from "@/shared/libs/db.lib";
 import { parseRoles } from "@/shared/libs/role.lib";
 
 import { BUDGET_ADMIN_ROLES, FINANCE_ROLES, SENSITIVE_DATA_ROLES, VOUCHER_PREPARER_ROLES } from "./finance.constant";
+import { contentSeals, journalLines, ledgerSummary, voucherContentHash } from "./finance.journal";
 import { loadActor, loadSettings, loadTypeSettings, vnd } from "./finance.ledger";
 import { acceptanceConfirmProblem, acceptanceOf, capOf, usedOf } from "./finance.links";
 import {
@@ -396,12 +397,43 @@ export async function getVoucher(voucherId: string) {
     .select({ id: paymentVouchers.id, code: paymentVouchers.code, status: paymentVouchers.status })
     .from(paymentVouchers)
     .where(and(eq(paymentVouchers.reversesId, voucherId), ne(paymentVouchers.status, "VOIDED")));
+  const contentHash = voucherContentHash(voucher);
   return {
     ...row,
     v: { ...voucher, hasAccount: Boolean(bankAccountNoEncrypted), maskedAccount: maskAccount(voucher.bankAccountLast4) },
     reversal: reversal ?? null,
+    contentHash,
+    seals: contentSeals(contentHash, [
+      { slot: "Kế toán trưởng", hash: voucher.chiefContentHash },
+      { slot: "Giám đốc", hash: voucher.directorContentHash },
+    ]),
   };
 }
+
+export async function getGeneralLedger(filter: { period: string; account?: string }) {
+  const rows = await db
+    .select({
+      id: paymentVouchers.id,
+      code: paymentVouchers.code,
+      description: paymentVouchers.description,
+      confirmedAt: paymentVouchers.confirmedAt,
+      postings: paymentVouchers.postings,
+    })
+    .from(paymentVouchers)
+    .where(and(eq(paymentVouchers.status, "CONFIRMED"), isNotNull(paymentVouchers.postings)));
+  const vouchers = rows.map((r) => ({ ...r, date: vnDate(r.confirmedAt ?? new Date()) }));
+  const summary = ledgerSummary(journalLines(vouchers, filter.account), filter.period);
+  return {
+    opening: summary.opening.toString(),
+    debit: summary.debit.toString(),
+    credit: summary.credit.toString(),
+    closing: summary.closing.toString(),
+    lines: summary.lines.map((l) => ({ ...l, amount: l.amount.toString() })),
+  };
+}
+
+export type GeneralLedger = Awaited<ReturnType<typeof getGeneralLedger>>;
+export type GeneralLedgerLine = GeneralLedger["lines"][number];
 
 export type VoucherDetailData = NonNullable<Awaited<ReturnType<typeof getVoucher>>>;
 

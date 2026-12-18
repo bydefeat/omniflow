@@ -14,6 +14,7 @@ import { formatDateTime } from "@/shared/libs/format.lib";
 import { formatVnd, readVndOnVoucher } from "@/shared/libs/money.lib";
 
 import { ORGANIZATION, POSTING_SIDE_LABELS, REGIME_LABELS, voucherLegalBasis } from "./finance.constant";
+import { contentSeals, voucherContentHash } from "./finance.journal";
 import { decryptAccountForPrint } from "./finance.operations";
 import { paymentVouchers, spendingAuthorizations } from "./finance.schema";
 import { maskAccount, vnDate } from "./finance.service";
@@ -122,6 +123,13 @@ export async function renderVoucherPdf(voucherId: string, options: { printedBy: 
   const doc = await PDFDocument.create();
   doc.setTitle(`${v.code} - ${v.payeeName}`);
   doc.setCreator("OmniFlow");
+  const contentHash = voucherContentHash(v);
+  const seals = contentSeals(contentHash, [
+    { slot: "KTT", hash: v.chiefContentHash },
+    { slot: "GĐ", hash: v.directorContentHash },
+  ]);
+  doc.setSubject(`SHA-256 nội dung phiếu: ${contentHash}`);
+  doc.setKeywords([`content-sha256:${contentHash}`, ...seals.map((s) => `signed-sha256-${s.slot}:${s.hash}`)]);
   const page = doc.addPage(PAGE);
   const f = await fonts(doc);
   const w = new Writer(page, f);
@@ -214,6 +222,11 @@ export async function renderVoucherPdf(voucherId: string, options: { printedBy: 
 
   const footer = [
     voucherLegalBasis("02-TT", regime, v.accountingPolicyRef ?? ""),
+    ...(seals.length
+      ? [
+          `Dấu nội dung đã ký (SHA-256): ${seals.map((s) => `${s.slot} ${s.prefix}… ${s.intact ? "khớp" : "KHÔNG KHỚP"}`).join("; ")} – ${seals.every((s) => s.intact) ? "nội dung không đổi kể từ khi ký" : "NỘI DUNG ĐÃ KHÁC LÚC KÝ"}.`,
+        ]
+      : []),
     `Bản chuyển đổi từ chứng từ điện tử ${v.code} trên hệ thống OmniFlow. Người in: ${options.printedBy}, lúc ${formatDateTime(new Date())}.`,
   ];
   let fy = mm(18);
