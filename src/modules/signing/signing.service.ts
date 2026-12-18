@@ -4,7 +4,7 @@ import { PDFDocument } from "@cantoo/pdf-lib";
 import { and, asc, eq, inArray, min, sql } from "drizzle-orm";
 
 import type { AuditActor } from "@/modules/audit/audit.service";
-import { notifications } from "@/modules/notifications/notifications.schema";
+import { notifyUsers as notifyAndMail } from "@/modules/notifications/notifications.service";
 import type { SignMode } from "@/modules/signatures/signatures.contract";
 import { signatureRecords, signingAuthorizations, signingCertificates } from "@/modules/signatures/signatures.schema";
 import {
@@ -55,10 +55,7 @@ async function preparePdf(file: File) {
 }
 
 async function notifyUsers(executor: Executor, userIds: string[], type: "SIGNING_NEEDED" | "SIGNING_REFUSED" | "SIGNING_COMPLETED", title: string, envelopeId: string) {
-  const unique = [...new Set(userIds)];
-  if (unique.length) {
-    await executor.insert(notifications).values(unique.map((userId) => ({ userId, type, title: title.slice(0, 200), href: href(envelopeId) })));
-  }
+  await notifyAndMail(executor, userIds, { type, title, href: href(envelopeId) });
 }
 
 async function logEvent(

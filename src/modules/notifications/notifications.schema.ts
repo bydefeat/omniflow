@@ -1,10 +1,12 @@
 import {
+  date,
   index,
   integer,
   pgEnum,
   pgTable,
   text,
   timestamp,
+  uniqueIndex,
   varchar,
 } from "drizzle-orm/pg-core";
 
@@ -58,4 +60,16 @@ export const emailOutbox = pgTable(
     ...timestamps,
   },
   (t) => [index().on(t.sentAt, t.nextAttemptAt)],
+);
+
+export const reminderLog = pgTable(
+  "reminder_log",
+  {
+    id: id(),
+    kind: varchar({ length: 40 }).notNull(),
+    itemId: text().notNull(),
+    day: date({ mode: "string" }).notNull(),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex().on(t.kind, t.itemId, t.day)],
 );

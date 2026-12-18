@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Button } from "antd";
 import Link from "next/link";
 
+import { withWhereabouts } from "@/modules/approvals/approvals.tracking";
 import { listRequestTypes } from "@/modules/request-types/request-types.query";
 import { RequestsTable } from "@/modules/requests/components/requests-table";
 import { readRequestFilters } from "@/modules/requests/requests.constant";
@@ -30,7 +31,7 @@ export default async function MyRequestsPage({ searchParams }: PageProps<"/works
           </Link>
         }
       />
-      <RequestsTable rows={rows} total={total} filters={filters} types={types} basePath="/workspace/requests" editDrafts />
+      <RequestsTable rows={await withWhereabouts(rows)} total={total} filters={filters} types={types} basePath="/workspace/requests" editDrafts />
     </>
   );
 }

@@ -61,7 +61,7 @@ export async function listRegisters(direction?: "OUT" | "IN") {
 
 export type RegisterRow = Awaited<ReturnType<typeof listRegisters>>[number];
 
-function outgoingVisibility(me: DocActor): SQL | undefined {
+export function outgoingVisibility(me: DocActor): SQL | undefined {
   if (isClerk(me.role)) return undefined;
   return or(
     eq(outgoingDocuments.drafterId, me.id),
@@ -303,7 +303,7 @@ export async function getSourceFile(documentId: string, version: number) {
   return row?.storageKey ? { ...row, storageKey: row.storageKey } : null;
 }
 
-function incomingVisibility(me: DocActor): SQL | undefined {
+export function incomingVisibility(me: DocActor): SQL | undefined {
   if (isClerk(me.role)) return undefined;
   return or(
     eq(incomingDocuments.leaderId, me.id),
@@ -591,3 +591,26 @@ export async function listDocumentPeople() {
   const people = rows.map((r) => ({ id: r.id, name: r.name, title: titleForRoles(r.role), departmentName: r.departmentName, leader: parseRoles(r.role).some((x) => x !== ROLES.EMPLOYEE && x !== CLERK_ROLE) }));
   return { people, departments: departmentRows };
 }
+
+export async function getRequestOutgoing(requestId: string, me: DocActor) {
+  const [row] = await db
+    .select({
+      id: outgoingDocuments.id,
+      kind: outgoingDocuments.kind,
+      status: outgoingDocuments.status,
+      subject: outgoingDocuments.subject,
+      symbol: outgoingDocuments.symbol,
+      issuedAt: outgoingDocuments.issuedAt,
+      signedAt: outgoingDocuments.signedAt,
+      currentVersion: outgoingDocuments.currentVersion,
+      signerName: signer.name,
+      signerTitle: outgoingDocuments.signerTitle,
+    })
+    .from(outgoingDocuments)
+    .innerJoin(signer, eq(signer.id, outgoingDocuments.signerId))
+    .where(eq(outgoingDocuments.requestId, requestId));
+  if (!row) return null;
+  return { ...row, canOpen: await canViewOutgoing(row.id, me) };
+}
+
+export type RequestOutgoing = NonNullable<Awaited<ReturnType<typeof getRequestOutgoing>>>;

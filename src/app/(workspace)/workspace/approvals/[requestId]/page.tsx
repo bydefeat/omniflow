@@ -8,9 +8,13 @@ import {
   getRequestFlow,
   listMyOpenConsultations,
 } from "@/modules/approvals/approvals.query";
+import { getWhereabouts } from "@/modules/approvals/approvals.tracking";
 import { ApprovalActions } from "@/modules/approvals/components/approval-actions";
 import { ApprovalTimeline } from "@/modules/approvals/components/approval-timeline";
 import { RequestDiscussion } from "@/modules/approvals/components/request-discussion";
+import { WhereaboutsNotice } from "@/modules/approvals/components/whereabouts";
+import { RequestDocumentCard } from "@/modules/documents/components/request-document-card";
+import { getRequestOutgoing } from "@/modules/documents/documents.query";
 import { RequestDetail } from "@/modules/requests/components/request-detail";
 import { getRequestDetail } from "@/modules/requests/requests.query";
 import { listUserOptions } from "@/modules/users/users.query";
@@ -26,13 +30,15 @@ export default async function ApprovalDetailPage({ params }: PageProps<"/workspa
   const { requestId } = await params;
   const { user } = await requireSession();
   if (!(await canViewRequest(requestId, user.id))) notFound();
-  const [request, flow, actionable, discussion, consultations, users] = await Promise.all([
+  const [request, flow, actionable, discussion, consultations, users, whereabouts, document] = await Promise.all([
     getRequestDetail(requestId),
     getRequestFlow(requestId),
     getActionableApproval(requestId, user.id),
     getRequestDiscussion(requestId),
     listMyOpenConsultations(requestId, user.id),
     listUserOptions({ excludeId: user.id }),
+    getWhereabouts([requestId]),
+    getRequestOutgoing(requestId, user),
   ]);
   if (!request || !flow || request.status === "DRAFT") notFound();
   const finance = await hasFinanceSettings(request.requestTypeId);
@@ -46,6 +52,7 @@ export default async function ApprovalDetailPage({ params }: PageProps<"/workspa
           </>
         }
       />
+      <WhereaboutsNotice where={whereabouts.get(requestId) ?? null} />
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
           <RequestDetail request={request} />
@@ -56,6 +63,7 @@ export default async function ApprovalDetailPage({ params }: PageProps<"/workspa
           )}
         </div>
         <div className="space-y-6">
+          {document && <RequestDocumentCard document={document} />}
           <ApprovalTimeline flow={flow} />
           <RequestDiscussion requestId={request.id} discussion={discussion} openConsultations={consultations} />
         </div>

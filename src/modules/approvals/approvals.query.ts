@@ -374,19 +374,28 @@ export async function getActionableApproval(requestId: string, userId: string) {
   };
 }
 
+export const seesAllRequests = (roles: string[]) => roles.includes(ROLES.ADMIN) || roles.includes("ceo");
+
+export function requestVisibility(actor: ActorContext) {
+  if (seesAllRequests(actor.roles)) return undefined;
+  const people = [actor.id, ...actor.delegators.map((d) => d.id)];
+  return sql`(${requests.requesterId} = ${actor.id}
+    or exists (select 1 from ${approvals} a where a.request_id = ${requests.id}
+      and (a.approver_id = ${actor.id} or a.acted_by_id = ${actor.id} or a.on_behalf_of_id = ${actor.id}
+        or (a.result = 'WAITING' and a.approver_id in ${people})))
+    or exists (select 1 from ${requestFollowers} f where f.request_id = ${requests.id} and f.user_id = ${actor.id})
+    or exists (select 1 from ${requestConsultations} c where c.request_id = ${requests.id} and (c.asked_to_id = ${actor.id} or c.asked_by_id = ${actor.id}))
+    or (${requests.status} <> 'DRAFT' and exists (select 1 from ${departments} d where d.id = ${requests.departmentId} and d.head_id = ${actor.id})))`;
+}
+
 export async function canViewRequest(requestId: string, userId: string) {
   const actor = await getActorContext(userId);
-  if (actor.roles.includes(ROLES.ADMIN)) return true;
-  const people = [userId, ...actor.delegators.map((d) => d.id)];
-  const [row] = await db.execute<{ allowed: boolean }>(sql`select (
-    exists (select 1 from ${requests} where id = ${requestId} and requester_id = ${userId})
-    or exists (select 1 from ${approvals} where request_id = ${requestId}
-      and (approver_id = ${userId} or acted_by_id = ${userId} or on_behalf_of_id = ${userId}
-        or (result = 'WAITING' and approver_id in ${people})))
-    or exists (select 1 from ${requestFollowers} where request_id = ${requestId} and user_id = ${userId})
-    or exists (select 1 from ${requestConsultations} where request_id = ${requestId} and (asked_to_id = ${userId} or asked_by_id = ${userId}))
-  ) as allowed`);
-  return Boolean(row?.allowed);
+  if (seesAllRequests(actor.roles)) return true;
+  const [row] = await db
+    .select({ id: requests.id })
+    .from(requests)
+    .where(and(eq(requests.id, requestId), requestVisibility(actor)));
+  return Boolean(row);
 }
 
 export async function getLatestReturn(requestId: string) {

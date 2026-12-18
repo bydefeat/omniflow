@@ -6,6 +6,7 @@ import { getActorContext } from "@/modules/approvals/approvals.query";
 import { approvals } from "@/modules/approvals/approvals.schema";
 import { decideAct } from "@/modules/approvals/approvals.service";
 import { recordAudit } from "@/modules/audit/audit.service";
+import { notifyUsers, usersWithRoles } from "@/modules/notifications/notifications.service";
 import { requestItems, requests } from "@/modules/requests/requests.schema";
 import { user } from "@/modules/users/users.schema";
 import { ActionError } from "@/shared/libs/action.lib";
@@ -459,6 +460,8 @@ export async function reduceApprovedItems(tx: Tx, actor: Actor, requestId: strin
   return { before: before.approved, after: after.approved };
 }
 
+const voucherHref = (id: string) => `/workspace/finance/vouchers/${id}`;
+
 async function lockVoucher(tx: Tx, voucherId: string) {
   const [target] = await tx.select({ requestId: paymentVouchers.requestId }).from(paymentVouchers).where(eq(paymentVouchers.id, voucherId));
   if (!target) throw new ActionError("NOT_FOUND", "Không tìm thấy phiếu chi");
@@ -616,6 +619,12 @@ export async function prepareVoucher(tx: Tx, actor: Actor, input: VoucherInput) 
     summary: `Lập ${code} cho ${request.code}: ${formatVnd(amount)} trả ${input.payeeName.trim()}`,
     changes: { amount: amount.toString(), method: input.method, remainingBefore: remaining.toString() },
   });
+  await notifyUsers(
+    tx,
+    (await usersWithRoles(tx, ["chief_accountant", "ceo"])).filter((id) => id !== request.requesterId),
+    { type: "APPROVAL_NEEDED", title: `Phiếu chi ${code} (${formatVnd(amount)}) chờ ký duyệt cho đơn ${request.code}`, href: voucherHref(created.id) },
+    actor.id,
+  );
   const warnings = pit ? [`Chi cho cá nhân vãng lai từ ngưỡng: dự kiến khấu trừ thuế TNCN ${formatVnd(pit)}`] : [];
   return { id: created.id, code, warnings };
 }
@@ -677,6 +686,14 @@ export async function signVoucher(tx: Tx, actor: Actor, voucherId: string, slot:
     summary: `${voucher.code}: ${slot === "CHIEF" ? "Kế toán trưởng" : "Giám đốc"} ký duyệt chi ${formatVnd(amount)}${authorizationId ? " (ký thay theo ủy quyền)" : ""}`,
     changes: { slot, authorizationId, status: { from: voucher.status, to: otherSigned ? "APPROVED" : "DRAFT" } },
   });
+  if (otherSigned) {
+    const excluded = [request.requesterId, voucher.preparedById, otherSigned, actor.id];
+    await notifyUsers(
+      tx,
+      (await usersWithRoles(tx, voucher.method === "CASH" ? ["cashier"] : ["cashier", "accountant"])).filter((id) => !excluded.includes(id)),
+      { type: "APPROVAL_NEEDED", title: `Phiếu chi ${voucher.code} đủ chữ ký, chờ chi ${formatVnd(amount)} cho đơn ${request.code}`, href: voucherHref(voucherId) },
+    );
+  }
 }
 
 async function settleAdvance(tx: Tx, actor: Actor, advanceRequestId: string, settlementRequestId: string) {
@@ -776,6 +793,13 @@ export async function confirmVoucher(tx: Tx, actor: Actor, voucherId: string, ba
     },
   });
 
+  if (voucher.kind === "PAYMENT") {
+    await notifyUsers(tx, [request.requesterId], {
+      type: "REQUEST_PROGRESS",
+      title: `${request.code}: đã ${voucher.method === "CASH" ? "chi tiền mặt" : "chuyển khoản"} ${formatVnd(amount)} theo ${voucher.code}`,
+      href: `/workspace/requests/${request.id}`,
+    });
+  }
   if (voucher.kind === "PAYMENT" && status === "PAID") {
     const rf = await loadRequestFinance(tx, request.id);
     if (rf?.advanceRequestId && !rf.linkVoidedAt && rf.settlementOutcome === "PAY_EXTRA") {

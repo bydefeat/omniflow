@@ -48,3 +48,12 @@ export function formatDate(value: Date | string | null | undefined) {
   const p = parts(value);
   return `${p.day}/${p.month}/${p.year}`;
 }
+
+export function formatDuration(totalSeconds: number) {
+  const minutes = Math.max(0, Math.floor(totalSeconds / 60));
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor((minutes % 1440) / 60);
+  if (days > 0) return hours > 0 ? `${days} ngày ${hours} giờ` : `${days} ngày`;
+  if (hours > 0) return `${hours} giờ ${minutes % 60 > 0 ? `${minutes % 60} phút` : ""}`.trim();
+  return `${minutes} phút`;
+}

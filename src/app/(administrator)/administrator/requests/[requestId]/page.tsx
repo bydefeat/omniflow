@@ -2,9 +2,13 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
 import { getRequestDiscussion, getRequestFlow, getWaitingRounds } from "@/modules/approvals/approvals.query";
+import { getWhereabouts } from "@/modules/approvals/approvals.tracking";
 import { ApprovalTimeline } from "@/modules/approvals/components/approval-timeline";
 import { ReassignApproval } from "@/modules/approvals/components/reassign-approval";
 import { RequestDiscussion } from "@/modules/approvals/components/request-discussion";
+import { WhereaboutsNotice } from "@/modules/approvals/components/whereabouts";
+import { RequestDocumentCard } from "@/modules/documents/components/request-document-card";
+import { getRequestOutgoing } from "@/modules/documents/documents.query";
 import { RequestDetail } from "@/modules/requests/components/request-detail";
 import { getRequestDetail } from "@/modules/requests/requests.query";
 import { listUserOptions } from "@/modules/users/users.query";
@@ -16,25 +20,29 @@ import { requireRole } from "@/shared/libs/session.lib";
 export const metadata: Metadata = { title: "Chi tiết đơn" };
 
 export default async function AdminRequestPage({ params }: PageProps<"/administrator/requests/[requestId]">) {
-  await requireRole(ROLES.ADMIN);
+  const { user } = await requireRole(ROLES.ADMIN);
   const { requestId } = await params;
-  const [request, flow, waiting, discussion, users] = await Promise.all([
+  const [request, flow, waiting, discussion, users, whereabouts, document] = await Promise.all([
     getRequestDetail(requestId),
     getRequestFlow(requestId),
     getWaitingRounds(requestId),
     getRequestDiscussion(requestId),
     listUserOptions(),
+    getWhereabouts([requestId]),
+    getRequestOutgoing(requestId, user),
   ]);
   if (!request || !flow || request.status === "DRAFT") notFound();
 
   return (
     <>
       <PageHeader title={request.code} subtitle={request.typeName} backHref="/administrator/requests" extra={<PrintButton />} />
+      <WhereaboutsNotice where={whereabouts.get(requestId) ?? null} />
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="lg:col-span-2">
           <RequestDetail request={request} />
         </div>
         <div className="space-y-6">
+          {document && <RequestDocumentCard document={document} />}
           <ApprovalTimeline flow={flow} />
           {waiting.map((round) => (
             <div key={round.approvalId} data-print-hidden>
