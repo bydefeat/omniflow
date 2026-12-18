@@ -4,7 +4,11 @@ import { describe, it } from "node:test";
 import {
   annualEntitlement,
   computeBalance,
-  fullYearsBetween,
+  excludedMonths,
+  formatDays,
+  fullMonthsBetween,
+  leaveDays,
+  leavePeriodText,
   leaveProblem,
   overtimeHours,
   overtimeProblem,
@@ -31,9 +35,35 @@ describe("ngày phép năm", () => {
     assert.equal(annualEntitlement("2027-01-05", 2026), 0);
   });
 
-  it("đếm đủ năm theo ngày tháng", () => {
-    assert.equal(fullYearsBetween("2021-06-15", "2026-06-14"), 4);
-    assert.equal(fullYearsBetween("2021-06-15", "2026-06-15"), 5);
+  it("đếm đủ tháng theo ngày tháng", () => {
+    assert.equal(fullMonthsBetween("2021-06-15", "2026-06-14"), 59);
+    assert.equal(fullMonthsBetween("2021-06-15", "2026-06-15"), 60);
+    assert.equal(fullMonthsBetween("2021-12-31", "2026-12-31"), 60);
+  });
+
+  it("nghỉ không lương trong giới hạn 1 tháng/năm vẫn tính là thời gian làm việc", () => {
+    assert.deepEqual(excludedMonths([{ year: 2026, kind: "Nghỉ việc riêng", days: 22 }], 2026), { total: 0, inYear: 0 });
+    assert.equal(annualEntitlement("2021-06-01", 2026, [{ year: 2026, kind: "Nghỉ việc riêng", days: 22 }]), 13);
+  });
+
+  it("phần nghỉ không lương vượt 1 tháng bị trừ khỏi thâm niên và số tháng hưởng phép", () => {
+    const absences = [
+      { year: 2025, kind: "Nghỉ việc riêng", days: 30 },
+      { year: 2025, kind: "Nghỉ việc riêng", days: 14 },
+    ];
+    assert.deepEqual(excludedMonths(absences, 2025), { total: 1, inYear: 1 });
+    assert.deepEqual(excludedMonths(absences, 2026), { total: 1, inYear: 0 });
+    assert.equal(annualEntitlement("2021-12-31", 2026), 13);
+    assert.equal(annualEntitlement("2021-12-31", 2026, absences), 12);
+    assert.equal(annualEntitlement("2020-01-01", 2025, absences), 12);
+    assert.equal(annualEntitlement("2020-01-01", 2025, [{ year: 2025, kind: "Nghỉ việc riêng", days: 22 + 66 }]), 10);
+  });
+
+  it("nghỉ ốm vượt 2 tháng/năm cũng không tính, loại nghỉ khác không ảnh hưởng", () => {
+    assert.deepEqual(excludedMonths([{ year: 2026, kind: "Nghỉ ốm", days: 44 }], 2026).inYear, 0);
+    assert.deepEqual(excludedMonths([{ year: 2026, kind: "Nghỉ ốm", days: 55 }], 2026).inYear, 0.5);
+    assert.deepEqual(excludedMonths([{ year: 2026, kind: "Nghỉ phép năm", days: 80 }], 2026).inYear, 0);
+    assert.deepEqual(excludedMonths([{ year: 2027, kind: "Nghỉ việc riêng", days: 80 }], 2026).total, 0);
   });
 
   it("số dư trừ ngày đã duyệt, khả dụng trừ thêm ngày đang chờ", () => {
@@ -59,14 +89,59 @@ describe("kiểm tra đơn nghỉ", () => {
     assert.equal(rangesOverlap({ from: "2026-12-21", to: "2026-12-23" }, { from: "2026-12-23", to: "2026-12-25" }), true);
     assert.equal(rangesOverlap({ from: "2026-12-21", to: "2026-12-22" }, { from: "2026-12-23", to: "2026-12-25" }), false);
   });
+  it("trùng theo nửa ngày", () => {
+    const morning = { from: "2026-12-21", to: "2026-12-21", endsMorning: true };
+    const afternoon = { from: "2026-12-21", to: "2026-12-22", startsAfternoon: true };
+    assert.equal(rangesOverlap(morning, afternoon), false);
+    assert.equal(rangesOverlap(afternoon, morning), false);
+    assert.equal(rangesOverlap(morning, { from: "2026-12-21", to: "2026-12-21" }), true);
+    assert.equal(rangesOverlap(afternoon, { from: "2026-12-19", to: "2026-12-21", endsMorning: true }), false);
+    assert.equal(rangesOverlap(afternoon, { from: "2026-12-22", to: "2026-12-22", endsMorning: true }), true);
+  });
   it("đọc dữ liệu biểu mẫu", () => {
     assert.deepEqual(readLeave({ leaveKind: "Nghỉ ốm", leaveDates: ["2026-12-21", "2026-12-22"], handover: "" }), {
       kind: "Nghỉ ốm",
       from: "2026-12-21",
       to: "2026-12-22",
+      startsAfternoon: false,
+      endsMorning: false,
       handoverId: null,
     });
+    assert.deepEqual(
+      readLeave({ leaveKind: "Nghỉ ốm", leaveDates: ["2026-12-21", "2026-12-22"], leaveStartHalf: "Buổi chiều", leaveEndHalf: "Buổi sáng" }),
+      { kind: "Nghỉ ốm", from: "2026-12-21", to: "2026-12-22", startsAfternoon: true, endsMorning: true, handoverId: null },
+    );
+    assert.equal(readLeave({ leaveKind: "Nghỉ ốm", leaveDates: ["2026-12-21", "2026-12-22"], leaveStartHalf: "Buổi sáng" })?.startsAfternoon, false);
     assert.equal(readLeave({ title: "x" }), null);
+  });
+  it("nửa ngày: đếm 0,5 ngày ở ngày làm việc đầu hoặc cuối", () => {
+    const none = new Set<string>();
+    assert.equal(leaveDays({ from: "2026-12-21", to: "2026-12-23" }, none), 3);
+    assert.equal(leaveDays({ from: "2026-12-21", to: "2026-12-23", startsAfternoon: true }, none), 2.5);
+    assert.equal(leaveDays({ from: "2026-12-21", to: "2026-12-23", startsAfternoon: true, endsMorning: true }, none), 2);
+    assert.equal(leaveDays({ from: "2026-12-21", to: "2026-12-21", endsMorning: true }, none), 0.5);
+    assert.equal(leaveDays({ from: "2026-12-19", to: "2026-12-21", startsAfternoon: true }, none), 1);
+    assert.equal(leaveDays({ from: "2026-12-21", to: "2026-12-21", startsAfternoon: true, endsMorning: true }, none), 0);
+    assert.equal(leaveDays({ from: "2026-12-22", to: "2026-12-21" }, none), 0);
+  });
+  it("nửa ngày: kiểm tra giới hạn và số dư theo 0,5 ngày", () => {
+    assert.equal(leaveProblem({ ...base, workingDays: 2.5, available: 2.5 }), null);
+    assert.match(leaveProblem({ ...base, workingDays: 3, available: 2.5 })!, /còn 2,5 ngày/);
+    assert.match(leaveProblem({ ...base, kind: "Nghỉ việc riêng có lương - bản thân kết hôn", workingDays: 3.5 })!, /đang xin 3,5 ngày/);
+    assert.match(
+      leaveProblem({ ...base, from: "2026-12-21", to: "2026-12-21", startsAfternoon: true, endsMorning: true, workingDays: 0 })!,
+      /vừa bắt đầu từ buổi chiều/,
+    );
+  });
+  it("ghi khoảng nghỉ cho giấy nghỉ phép", () => {
+    assert.equal(formatDays(2.5), "2,5");
+    assert.equal(leavePeriodText({ from: "2026-12-21", to: "2026-12-23" }), "từ ngày 21/12/2026 đến hết ngày 23/12/2026");
+    assert.equal(
+      leavePeriodText({ from: "2026-12-21", to: "2026-12-23", startsAfternoon: true, endsMorning: true }),
+      "từ chiều ngày 21/12/2026 đến hết buổi sáng ngày 23/12/2026",
+    );
+    assert.equal(leavePeriodText({ from: "2026-12-21", to: "2026-12-21", endsMorning: true }), "buổi sáng ngày 21/12/2026");
+    assert.equal(leavePeriodText({ from: "2026-12-21", to: "2026-12-21", startsAfternoon: true }), "buổi chiều ngày 21/12/2026");
   });
 });
 

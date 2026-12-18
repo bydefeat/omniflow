@@ -1,3 +1,4 @@
+import { formatDays } from "@/modules/leave/leave.service";
 import { formatVnd, readVnd } from "@/shared/libs/money.lib";
 import {
   A4_LANDSCAPE,
@@ -147,7 +148,7 @@ function drawLeave(w: PdfWriter, content: DocumentContent, org: OrgInfo) {
   labelled(
     w,
     "Được nghỉ:",
-    `${leave.leaveKind} từ ngày ${leave.from} đến hết ngày ${leave.to}${leave.days ? ` (${leave.days} ngày làm việc)` : ""}.`,
+    `${leave.leaveKind} ${leave.period ?? `từ ngày ${leave.from} đến hết ngày ${leave.to}`}${leave.days ? ` (${formatDays(leave.days)} ngày làm việc)` : ""}.`,
   );
   if (leave.place) labelled(w, "Nơi nghỉ phép:", leave.place);
   if (leave.handover) labelled(w, "Người nhận bàn giao công việc:", leave.handover);

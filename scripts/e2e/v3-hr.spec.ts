@@ -48,13 +48,17 @@ async function approveAll(requestId: string, key: UserKey) {
 }
 
 async function record(requestId: string) {
-  const [row] = await sql`select status, days, annual, delegation_id from leave_records where request_id = ${requestId}`;
-  return row as { status: string; days: number; annual: boolean; delegation_id: string | null } | undefined;
+  const [row] = await sql`
+    select status, days::float8 as days, annual, delegation_id, cancel_requested_at, cancel_reason
+    from leave_records where request_id = ${requestId}`;
+  return row as
+    | { status: string; days: number; annual: boolean; delegation_id: string | null; cancel_requested_at: Date | null; cancel_reason: string | null }
+    | undefined;
 }
 
 async function usedDays(key: UserKey, year: number) {
   const [row] = await sql`
-    select coalesce(sum(days) filter (where status = 'APPROVED'), 0)::int as used
+    select coalesce(sum(days) filter (where status = 'APPROVED'), 0)::float8 as used
     from leave_records where user_id = ${await userId(key)} and year = ${year} and annual`;
   return row.used as number;
 }
@@ -62,7 +66,9 @@ async function usedDays(key: UserKey, year: number) {
 test.afterAll(async () => {
   for (const { context, requestId } of created.reverse()) {
     const [row] = await sql`select status from requests where id = ${requestId}`;
-    if (row?.status === "APPROVED") {
+    if (row?.status === "COMPLETED") {
+      await sql`delete from leave_records where request_id = ${requestId}`;
+    } else if (row?.status === "APPROVED") {
       await callAction(context, "cancelApprovedLeave", { requestId, reason: "Dọn dữ liệu kiểm thử" }).catch(() => null);
     } else {
       await callAction(context, "cancelRequest", { requestId, reason: "Dọn dữ liệu kiểm thử" }).catch(() => null);
@@ -110,6 +116,95 @@ test("phép năm: chặn vượt số dư, trùng lịch, nghỉ kết hôn quá
   expect(permit.status).toBe("CANCELLED");
   expect(await record(annual.requestId)).toBeUndefined();
   expect(await usedDays("employee", 2027)).toBe(usedBefore);
+});
+
+test("nghỉ nửa ngày: đếm 0,5 ngày, trùng lịch theo buổi, giấy nghỉ phép ghi buổi", async () => {
+  const employee = await apiAs("employee");
+  const usedBefore = await usedDays("employee", 2027);
+  const annual = await leave(employee, { leaveKind: "Nghỉ phép năm", leaveDates: ["2027-04-05", "2027-04-06"], leaveEndHalf: "Buổi sáng" });
+  expect(annual.error).toBeNull();
+  expect(await record(annual.requestId)).toMatchObject({ status: "PENDING", days: 1.5 });
+
+  const afternoon = await leave(employee, { leaveKind: "Nghỉ ốm", leaveDates: ["2027-04-06", "2027-04-06"], leaveStartHalf: "Buổi chiều" });
+  expect(afternoon.error).toBeNull();
+  expect(await record(afternoon.requestId)).toMatchObject({ days: 0.5 });
+  const wholeDay = await leave(employee, { leaveKind: "Nghỉ ốm", leaveDates: ["2027-04-06", "2027-04-06"] });
+  expect(wholeDay.error?.message).toContain("Trùng thời gian");
+  const impossible = await leave(employee, {
+    leaveKind: "Nghỉ ốm",
+    leaveDates: ["2027-04-07", "2027-04-07"],
+    leaveStartHalf: "Buổi chiều",
+    leaveEndHalf: "Buổi sáng",
+  });
+  expect(impossible.error?.message).toContain("vừa bắt đầu từ buổi chiều");
+
+  await approveAll(annual.requestId, "itLead");
+  expect(await usedDays("employee", 2027)).toBe(usedBefore + 1.5);
+  const [doc] = await sql`select content from outgoing_documents where request_id = ${annual.requestId}`;
+  expect(doc.content.leave).toMatchObject({ days: 1.5, period: "từ ngày 05/04/2027 đến hết buổi sáng ngày 06/04/2027" });
+  expect((await callAction(employee, "cancelApprovedLeave", { requestId: annual.requestId, reason: "Dọn kiểm thử" }))[1]).toBeNull();
+  expect(await usedDays("employee", 2027)).toBe(usedBefore);
+});
+
+test("hủy kỳ nghỉ đã cấp giấy: người đề xuất xin hủy, người duyệt cuối xác nhận thì thu hồi giấy và hoàn phép", async ({ browser }) => {
+  const employee = await apiAs("employee");
+  const lead = await apiAs("itLead");
+  const usedBefore = await usedDays("employee", 2027);
+  const annual = await leave(employee, { leaveKind: "Nghỉ phép năm", leaveDates: ["2027-04-12", "2027-04-13"], leaveStartHalf: "Buổi chiều" });
+  expect(annual.error).toBeNull();
+  const { requestId } = annual;
+  await approveAll(requestId, "itLead");
+  const [doc] = await sql`
+    select d.id, v.sha256 from outgoing_documents d join document_versions v on v.document_id = d.id
+    where d.request_id = ${requestId} order by v.version desc limit 1`;
+  expect((await callAction(lead, "signOutgoing", { id: doc.id, pin: "123456", sha256: doc.sha256, accept: true }))[1]).toBeNull();
+  const [signed] = await sql`select v.sha256 from document_versions v where v.document_id = ${doc.id} order by v.version desc limit 1`;
+  const [register] = await sql`select id from document_registers where direction = 'OUT' order by year desc limit 1`;
+  const clerk = await apiAs("clerk");
+  expect((await callAction(clerk, "issueOutgoing", { id: doc.id, registerId: register.id, sha256: signed.sha256, accept: true }))[1]).toBeNull();
+  const [completed] = await sql`select status from requests where id = ${requestId}`;
+  expect(completed.status).toBe("COMPLETED");
+  expect(await usedDays("employee", 2027)).toBe(usedBefore + 1.5);
+
+  const owner = await pageAs(browser, "employee");
+  await owner.goto(`/workspace/requests/${requestId}`);
+  await expect(owner.getByRole("button", { name: "Xin hủy kỳ nghỉ" })).toBeVisible();
+  await expect(owner.getByText("1,5 ngày làm việc, từ chiều ngày 12/04/2027 đến hết ngày 13/04/2027")).toBeVisible();
+  await owner.context().close();
+
+  const [, selfCancel] = await callAction(employee, "cancelApprovedLeave", { requestId, reason: "Đổi lịch" });
+  expect(selfCancel?.message).toContain("đã được duyệt");
+  expect((await callAction(employee, "requestLeaveCancellation", { requestId, reason: "Đổi lịch công tác" }))[1]).toBeNull();
+  expect(await record(requestId)).toMatchObject({ cancel_reason: "Đổi lịch công tác" });
+  const [ask] = await sql`select title from notifications where user_id = ${await userId("itLead")} and title like ${"%xin hủy kỳ nghỉ%"} order by created_at desc limit 1`;
+  expect(ask.title).toContain("chiều ngày 12/04/2027");
+  const [, twice] = await callAction(employee, "requestLeaveCancellation", { requestId, reason: "Lần nữa" });
+  expect(twice?.message).toContain("đang chờ xác nhận");
+
+  const deputy = await apiAs("deputy");
+  const [, forbidden] = await callAction(deputy, "decideLeaveCancellation", { requestId, accept: true });
+  expect(forbidden?.code).toBe("FORBIDDEN");
+  expect((await callAction(lead, "decideLeaveCancellation", { requestId, accept: false, comment: "Dự án cần bạn" }))[1]).toBeNull();
+  expect(await record(requestId)).toMatchObject({ cancel_requested_at: null, cancel_reason: null });
+
+  expect((await callAction(employee, "requestLeaveCancellation", { requestId, reason: "Ốm, đổi sang nghỉ ốm" }))[1]).toBeNull();
+  const confirmer = await pageAs(browser, "itLead");
+  await confirmer.goto(`/workspace/approvals/${requestId}`);
+  await expect(confirmer.getByText(/đã xin hủy kỳ nghỉ lúc/)).toBeVisible();
+  await confirmer.getByRole("button", { name: "Đồng ý hủy kỳ nghỉ" }).click();
+  await confirmer.getByRole("button", { name: "Đồng ý hủy", exact: true }).click();
+  await expect(confirmer.getByText("Đã hủy kỳ nghỉ, giấy nghỉ phép đã được thu hồi")).toBeVisible();
+  await confirmer.context().close();
+  const [cancelled] = await sql`select status, cancel_reason from requests where id = ${requestId}`;
+  expect(cancelled).toEqual({ status: "CANCELLED", cancel_reason: "Ốm, đổi sang nghỉ ốm" });
+  const [recalled] = await sql`select status, recall_reason, recalled_by_id from outgoing_documents where id = ${doc.id}`;
+  expect(recalled.status).toBe("RECALLED");
+  expect(recalled.recall_reason).toContain("Ốm, đổi sang nghỉ ốm");
+  expect(recalled.recalled_by_id).toBe(await userId("itLead"));
+  expect(await record(requestId)).toBeUndefined();
+  expect(await usedDays("employee", 2027)).toBe(usedBefore);
+  const [audit] = await sql`select count(*)::int as n from audit_logs where target_id = ${requestId} and action like 'LEAVE_CANCEL_%'`;
+  expect(audit.n).toBe(4);
 });
 
 test("trưởng phòng nghỉ phép: duyệt xong tự ủy quyền cho người nhận bàn giao, hủy nghỉ thì hủy ủy quyền, trùng thì báo", async () => {
@@ -181,8 +276,9 @@ test("giao diện: số dư phép trên biểu mẫu, tổng quan và trang qu�
   await page.goto("/workspace/requests/new");
   await page.getByLabel("Loại đơn").click();
   await page.getByTitle("Nghỉ phép", { exact: true }).click();
-  await expect(page.getByText(/Còn -?\d+ ngày phép năm \d{4}/)).toBeVisible();
+  await expect(page.getByText(/Còn -?\d+(,5)? ngày phép năm \d{4}/)).toBeVisible();
   await expect(page.getByLabel("Người nhận bàn giao")).toBeVisible();
+  await expect(page.getByLabel("Ngày cuối nghỉ đến hết")).toBeVisible();
   await page.context().close();
 
   const admin = await pageAs(browser, "admin");

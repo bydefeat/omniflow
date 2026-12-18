@@ -77,6 +77,9 @@ export default async function RequestPage({ params }: PageProps<"/workspace/requ
             {request.status === "APPROVED" && leave && leave.startDate > vnDateOf(new Date()) && (
               <CancelApprovedLeaveButton requestId={request.id} />
             )}
+            {request.status === "COMPLETED" && leave && !leave.cancelRequestedAt && leave.startDate > vnDateOf(new Date()) && (
+              <CancelApprovedLeaveButton requestId={request.id} completed />
+            )}
           </>
         }
       />

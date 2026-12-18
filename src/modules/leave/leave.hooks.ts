@@ -8,19 +8,21 @@ import { requests } from "@/modules/requests/requests.schema";
 import { user } from "@/modules/users/users.schema";
 import { ActionError } from "@/shared/libs/action.lib";
 import { PG_ERRORS, pgErrorCode } from "@/shared/libs/db-error.lib";
-import { formatDate } from "@/shared/libs/format.lib";
 import { parseRoles } from "@/shared/libs/role.lib";
-import { addDays, countWorkingDays, isWorkingDay, vnMidnight } from "@/shared/libs/work-calendar.lib";
+import { addDays, isWorkingDay, vnMidnight } from "@/shared/libs/work-calendar.lib";
 
 import { getLeaveBalance, loadHolidaySet } from "./leave.query";
 import { leaveRecords } from "./leave.schema";
 import {
   type LeaveInput,
+  leaveDays,
   leaveKindOf,
+  leavePeriodText,
   leaveProblem,
   type OvertimeInput,
   overtimeHours,
   overtimeProblem,
+  rangesOverlap,
   readLeave,
   readOvertime,
 } from "./leave.service";
@@ -46,15 +48,21 @@ async function lockPerson(tx: HookTx, userId: string) {
 async function evaluateLeave(tx: HookTx, request: RequestRow, leave: LeaveInput) {
   await lockPerson(tx, request.requesterId);
   const holidays = await loadHolidaySet(tx);
-  const days = countWorkingDays(leave.from, leave.to, holidays);
+  const days = leaveDays(leave, holidays);
   const year = Number(leave.from.slice(0, 4));
   const kind = leaveKindOf(leave.kind);
   const balance = kind.annual ? await getLeaveBalance(tx, request.requesterId, year, { excludeRequestId: request.id }) : null;
-  const problem = leaveProblem({ kind: leave.kind, from: leave.from, to: leave.to, workingDays: days, available: balance?.available ?? 0 });
+  const problem = leaveProblem({ ...leave, workingDays: days, available: balance?.available ?? 0 });
   if (problem) fail(problem);
 
-  const [clash] = await tx
-    .select({ code: requests.code, startDate: leaveRecords.startDate, endDate: leaveRecords.endDate })
+  const candidates = await tx
+    .select({
+      code: requests.code,
+      from: leaveRecords.startDate,
+      to: leaveRecords.endDate,
+      startsAfternoon: leaveRecords.startsAfternoon,
+      endsMorning: leaveRecords.endsMorning,
+    })
     .from(leaveRecords)
     .innerJoin(requests, eq(requests.id, leaveRecords.requestId))
     .where(
@@ -64,11 +72,9 @@ async function evaluateLeave(tx: HookTx, request: RequestRow, leave: LeaveInput)
         lte(leaveRecords.startDate, leave.to),
         gte(leaveRecords.endDate, leave.from),
       ),
-    )
-    .limit(1);
-  if (clash) {
-    fail(`Trùng thời gian với đơn nghỉ ${clash.code} (${formatDate(clash.startDate)} – ${formatDate(clash.endDate)})`);
-  }
+    );
+  const clash = candidates.find((c) => rangesOverlap(c, leave));
+  if (clash) fail(`Trùng thời gian với đơn nghỉ ${clash.code} (${leavePeriodText(clash)})`);
 
   if (leave.handoverId) {
     if (leave.handoverId === request.requesterId) fail("Người nhận bàn giao không thể là chính bạn");
@@ -86,6 +92,8 @@ async function evaluateLeave(tx: HookTx, request: RequestRow, leave: LeaveInput)
     annual: kind.annual,
     startDate: leave.from,
     endDate: leave.to,
+    startsAfternoon: leave.startsAfternoon,
+    endsMorning: leave.endsMorning,
     year,
     days,
   };
@@ -165,7 +173,7 @@ async function isApprover(tx: HookTx, userId: string) {
 async function delegateForLeave(tx: HookTx, request: RequestRow, leave: LeaveInput) {
   if (!(await isApprover(tx, request.requesterId))) return;
   const href = `/workspace/requests/${request.id}`;
-  const period = `${formatDate(leave.from)} – ${formatDate(leave.to)}`;
+  const period = leavePeriodText(leave);
   if (!leave.handoverId) {
     await inform(tx, [request.requesterId], `${request.code}: chưa chọn người nhận bàn giao nên chưa tạo ủy quyền duyệt thay khi nghỉ`, href);
     return;
@@ -221,8 +229,8 @@ export async function onFinalApproved(tx: HookTx, requestId: string) {
     .where(eq(leaveRecords.requestId, requestId))
     .returning({ requestId: leaveRecords.requestId });
   if (approved.length === 0) {
-    const days = countWorkingDays(leave.from, leave.to, await loadHolidaySet(tx));
-    if (days > 0 && leave.from <= leave.to) {
+    const days = leaveDays(leave, await loadHolidaySet(tx));
+    if (days > 0) {
       await tx.insert(leaveRecords).values({
         requestId,
         userId: request.requesterId,
@@ -230,6 +238,8 @@ export async function onFinalApproved(tx: HookTx, requestId: string) {
         annual: leaveKindOf(leave.kind).annual,
         startDate: leave.from,
         endDate: leave.to,
+        startsAfternoon: leave.startsAfternoon,
+        endsMorning: leave.endsMorning,
         year: Number(leave.from.slice(0, 4)),
         days,
         status: "APPROVED",

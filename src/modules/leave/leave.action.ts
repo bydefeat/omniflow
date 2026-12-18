@@ -7,6 +7,9 @@ import { onClosed } from "@/modules/approvals/approvals.hooks";
 import { followersOf, notify, type Outbox, queueNotificationMails } from "@/modules/approvals/approvals.notify";
 import { approvals } from "@/modules/approvals/approvals.schema";
 import { recordAudit } from "@/modules/audit/audit.service";
+import { outgoingDocuments } from "@/modules/documents/documents.schema";
+import { recallOutgoingDocument } from "@/modules/documents/documents.recall";
+import { notifyUsers } from "@/modules/notifications/notifications.service";
 import { requests } from "@/modules/requests/requests.schema";
 import { user } from "@/modules/users/users.schema";
 import { ROLES } from "@/shared/constants/role.constant";
@@ -17,10 +20,16 @@ import { logger } from "@/shared/libs/logger.lib";
 import { flushMailOutbox, isMailConfigured } from "@/shared/libs/mail.lib";
 import { vnDateOf } from "@/shared/libs/work-calendar.lib";
 
+import { leaveCancelConfirmers } from "./leave.query";
 import { holidays, leaveBalances, leaveRecords } from "./leave.schema";
-import { cancelLeaveInput, holidayDateInput, holidayInput, leaveBalanceInput } from "./leave.validation";
+import { leavePeriodText } from "./leave.service";
+import { cancelLeaveInput, decideLeaveCancelInput, holidayDateInput, holidayInput, leaveBalanceInput } from "./leave.validation";
 
 const adminProcedure = roleProcedure(ROLES.ADMIN);
+
+const flushMail = () => {
+  if (isMailConfigured) after(() => flushMailOutbox().catch((error) => logger.error("mail.flush_failed", { error })));
+};
 
 export const saveLeaveBalance = adminProcedure
   .createServerAction()
@@ -115,7 +124,7 @@ export const cancelApprovedLeave = authedProcedure
       );
       await notify(tx, outbox, recipients, {
         type: "REQUEST_CANCELLED",
-        title: `${request.code} (nghỉ ${formatDate(record.startDate)} – ${formatDate(record.endDate)}) đã được người đề xuất hủy: ${input.reason}`,
+        title: `${request.code} (nghỉ ${leavePeriodText({ from: record.startDate, to: record.endDate, ...record })}) đã được người đề xuất hủy: ${input.reason}`,
         href: `/workspace/approvals/${request.id}`,
       });
       await queueNotificationMails(tx, outbox);
@@ -127,5 +136,115 @@ export const cancelApprovedLeave = authedProcedure
         changes: { from: "APPROVED", reason: input.reason, restoredDays: record.annual ? record.days : 0 },
       });
     });
-    if (isMailConfigured) after(() => flushMailOutbox().catch((error) => logger.error("mail.flush_failed", { error })));
+    flushMail();
+  });
+
+async function lockCompletedLeave(tx: Parameters<Parameters<typeof db.transaction>[0]>[0], requestId: string) {
+  const [request] = await tx.select().from(requests).where(eq(requests.id, requestId)).for("update");
+  if (!request) throw new ActionError("NOT_FOUND", "Không tìm thấy đơn");
+  const [record] = await tx.select().from(leaveRecords).where(eq(leaveRecords.requestId, request.id));
+  if (!record) throw new ActionError("PRECONDITION_FAILED", "Đơn này không phải đơn nghỉ");
+  if (request.status !== "COMPLETED") throw new ActionError("CONFLICT", "Chỉ áp dụng cho đơn nghỉ đã hoàn thành (đã cấp giấy nghỉ phép)");
+  return { request, record, period: leavePeriodText({ from: record.startDate, to: record.endDate, ...record }) };
+}
+
+export const requestLeaveCancellation = authedProcedure
+  .createServerAction()
+  .input(cancelLeaveInput)
+  .handler(async ({ input, ctx }) => {
+    await db.transaction(async (tx) => {
+      const { request, record, period } = await lockCompletedLeave(tx, input.requestId);
+      if (request.requesterId !== ctx.user.id) throw new ActionError("NOT_FOUND", "Không tìm thấy đơn của bạn");
+      if (record.startDate <= vnDateOf(new Date())) {
+        throw new ActionError("CONFLICT", "Kỳ nghỉ đã bắt đầu, không xin hủy được; vui lòng liên hệ bộ phận nhân sự");
+      }
+      if (record.cancelRequestedAt) throw new ActionError("CONFLICT", "Bạn đã xin hủy kỳ nghỉ này, đang chờ xác nhận");
+      const confirmers = await leaveCancelConfirmers(tx, request.id);
+      if (confirmers.length === 0) throw new ActionError("PRECONDITION_FAILED", "Không xác định được người xác nhận hủy; vui lòng liên hệ bộ phận nhân sự");
+      await tx
+        .update(leaveRecords)
+        .set({ cancelRequestedAt: new Date(), cancelReason: input.reason })
+        .where(eq(leaveRecords.requestId, request.id));
+      await notifyUsers(tx, confirmers, {
+        type: "APPROVAL_NEEDED",
+        title: `${request.code}: ${ctx.user.name} xin hủy kỳ nghỉ ${period} (đã cấp giấy nghỉ phép), cần bạn xác nhận. Lý do: ${input.reason}`,
+        href: `/workspace/approvals/${request.id}`,
+      });
+      await recordAudit(tx, ctx.user, {
+        action: "LEAVE_CANCEL_REQUESTED",
+        targetType: "request",
+        targetId: request.id,
+        summary: `${request.code} · xin hủy kỳ nghỉ ${period}: ${input.reason}`,
+        changes: { reason: input.reason, confirmers },
+      });
+    });
+    flushMail();
+  });
+
+export const decideLeaveCancellation = authedProcedure
+  .createServerAction()
+  .input(decideLeaveCancelInput)
+  .handler(async ({ input, ctx }) => {
+    await db.transaction(async (tx) => {
+      const { request, record, period } = await lockCompletedLeave(tx, input.requestId);
+      if (!record.cancelRequestedAt || !record.cancelReason) throw new ActionError("CONFLICT", "Không có yêu cầu hủy kỳ nghỉ đang chờ xác nhận");
+      if (!(await leaveCancelConfirmers(tx, request.id)).includes(ctx.user.id)) {
+        throw new ActionError("FORBIDDEN", "Chỉ người duyệt cuối hoặc trưởng phòng của người đề xuất được xác nhận hủy");
+      }
+      const reason = record.cancelReason;
+      if (!input.accept) {
+        await tx.update(leaveRecords).set({ cancelRequestedAt: null, cancelReason: null }).where(eq(leaveRecords.requestId, request.id));
+        await notifyUsers(tx, [request.requesterId], {
+          type: "REQUEST_REJECTED",
+          title: `${request.code}: ${ctx.user.name} không đồng ý hủy kỳ nghỉ ${period}: ${input.comment}`,
+          href: `/workspace/requests/${request.id}`,
+        });
+        await recordAudit(tx, ctx.user, {
+          action: "LEAVE_CANCEL_REJECTED",
+          targetType: "request",
+          targetId: request.id,
+          summary: `${request.code} · không đồng ý hủy kỳ nghỉ: ${input.comment}`,
+          changes: { reason, comment: input.comment },
+        });
+        return;
+      }
+      if (record.startDate <= vnDateOf(new Date())) {
+        throw new ActionError("CONFLICT", "Kỳ nghỉ đã bắt đầu, không hủy được nữa; vui lòng chọn Không đồng ý và liên hệ bộ phận nhân sự");
+      }
+      const issued = await tx
+        .select()
+        .from(outgoingDocuments)
+        .where(and(eq(outgoingDocuments.requestId, request.id), eq(outgoingDocuments.status, "ISSUED")))
+        .for("update");
+      const recallReason = `Hủy kỳ nghỉ theo đơn ${request.code ?? ""}, ${ctx.user.name} xác nhận: ${reason}`.slice(0, 500);
+      for (const doc of issued) await recallOutgoingDocument(tx, doc, ctx.user.id, recallReason);
+      await tx
+        .update(requests)
+        .set({ status: "CANCELLED", completedAt: new Date(), cancelReason: reason })
+        .where(eq(requests.id, request.id));
+      await onClosed(tx, request.id, "CANCELLED", ctx.user.id);
+      await notifyUsers(
+        tx,
+        [request.requesterId, ...(await followersOf(tx, request.id))],
+        {
+          type: "REQUEST_CANCELLED",
+          title: `${request.code}: ${ctx.user.name} đã xác nhận hủy kỳ nghỉ ${period}, giấy nghỉ phép đã thu hồi`,
+          href: `/workspace/requests/${request.id}`,
+        },
+        ctx.user.id,
+      );
+      await recordAudit(tx, ctx.user, {
+        action: "LEAVE_CANCEL_CONFIRMED",
+        targetType: "request",
+        targetId: request.id,
+        summary: `${request.code} · xác nhận hủy kỳ nghỉ ${period}: ${reason}`,
+        changes: {
+          from: "COMPLETED",
+          reason,
+          recalledDocuments: issued.map((d) => d.symbol),
+          restoredDays: record.annual ? record.days : 0,
+        },
+      });
+    });
+    flushMail();
   });

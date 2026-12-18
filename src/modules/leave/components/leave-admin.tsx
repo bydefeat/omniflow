@@ -11,6 +11,7 @@ import { formatDate } from "@/shared/libs/format.lib";
 
 import { deleteHoliday, saveHoliday, saveLeaveBalance } from "../leave.action";
 import type { HolidayRow, LeaveBalanceRow } from "../leave.query";
+import { formatDays } from "../leave.service";
 
 type BalanceValues = {
   hiredOn?: Dayjs | null;
@@ -135,13 +136,13 @@ export function LeaveAdmin({ year, rows, holidays }: { year: number; rows: Leave
                     },
                     { title: "Chuyển năm trước", dataIndex: "carried", align: "right" },
                     { title: "Điều chỉnh", dataIndex: "adjustment", align: "right" },
-                    { title: "Đã nghỉ", dataIndex: "used", align: "right" },
-                    { title: "Chờ duyệt", dataIndex: "pending", align: "right" },
+                    { title: "Đã nghỉ", dataIndex: "used", align: "right", render: formatDays },
+                    { title: "Chờ duyệt", dataIndex: "pending", align: "right", render: formatDays },
                     {
                       title: "Còn lại",
                       dataIndex: "remaining",
                       align: "right",
-                      render: (v: number) => <span className={v < 0 ? "font-semibold text-red-600" : "font-semibold"}>{v}</span>,
+                      render: (v: number) => <span className={v < 0 ? "font-semibold text-red-600" : "font-semibold"}>{formatDays(v)}</span>,
                     },
                     {
                       title: "",

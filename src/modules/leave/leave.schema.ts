@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { boolean, check, date, index, integer, pgEnum, pgTable, primaryKey, text, varchar } from "drizzle-orm/pg-core";
+import { boolean, check, date, index, integer, numeric, pgEnum, pgTable, primaryKey, text, timestamp, varchar } from "drizzle-orm/pg-core";
 
 import { delegations } from "@/modules/delegations/delegations.schema";
 import { requests } from "@/modules/requests/requests.schema";
@@ -49,15 +49,21 @@ export const leaveRecords = pgTable(
     annual: boolean().notNull(),
     startDate: date({ mode: "string" }).notNull(),
     endDate: date({ mode: "string" }).notNull(),
+    startsAfternoon: boolean().notNull().default(false),
+    endsMorning: boolean().notNull().default(false),
     year: integer().notNull(),
-    days: integer().notNull(),
+    days: numeric({ precision: 4, scale: 1, mode: "number" }).notNull(),
     status: leaveRecordStatus().notNull().default("PENDING"),
     delegationId: text().references(() => delegations.id, { onDelete: "set null" }),
+    cancelRequestedAt: timestamp({ withTimezone: true }),
+    cancelReason: varchar({ length: 500 }),
     ...timestamps,
   },
   (t) => [
     index().on(t.userId, t.year),
     check("leave_records_days_positive", sql`${t.days} > 0`),
+    check("leave_records_days_half_step", sql`${t.days} * 2 = trunc(${t.days} * 2)`),
+    check("leave_records_cancel_reason", sql`(${t.cancelRequestedAt} is null) = (${t.cancelReason} is null)`),
     check("leave_records_range", sql`${t.endDate} >= ${t.startDate}`),
   ],
 );

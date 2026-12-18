@@ -4,7 +4,7 @@ v2 đã có động cơ duyệt nhiều bước, văn thư, ký số và chi ti�
 
 | Tài liệu | Nội dung |
 |---|---|
-| [hr.md](hr.md) | Ngày phép năm (BLLĐ Điều 113–115), ngày lễ, SLA tính theo giờ làm việc, bàn giao công việc → tự ủy quyền duyệt, làm thêm giờ có trần |
+| [hr.md](hr.md) | Ngày phép năm (BLLĐ Điều 113–115), nghỉ nửa ngày, thâm niên trừ nghỉ không lương vượt mức (NĐ 145 Điều 65), xin hủy kỳ nghỉ đã cấp giấy, ngày lễ, SLA tính theo giờ làm việc, bàn giao công việc → tự ủy quyền duyệt, làm thêm giờ có trần |
 | [lien-thong.md](lien-thong.md) | Mua sắm → nghiệm thu → thanh toán, công tác → tạm ứng, không chi trùng; văn bản đầu ra cấu hình theo loại đơn; danh mục nhà cung cấp |
 | [theo-doi.md](theo-doi.md) | Đơn đang ở đâu, ai giữ, chờ bao lâu; hộp "Việc cần làm"; email và nhắc hạn; tổng quan đơn vị; tìm kiếm toàn hệ thống |
 | [hanh-chinh.md](hanh-chinh.md) | Đặt phòng họp và xe; tài sản (TSCĐ/CCDC), biên bản bàn giao ký số; hồ sơ lưu trữ (NĐ 30/2020 Chương IV) |
@@ -15,6 +15,7 @@ v2 đã có động cơ duyệt nhiều bước, văn thư, ký số và chi ti�
 |---|---|
 | Cầm đơn đi xin chữ ký từng phòng | Lộ trình duyệt tự tính theo số tiền, phòng ban, hạn mức; ai đang giữ đơn hiện ngay trên đơn |
 | Hỏi phòng nhân sự còn bao nhiêu ngày phép | Số ngày phép còn lại hiện khi làm đơn, chặn vượt phép và trùng lịch |
+| Đổi ý sau khi đã cấp giấy nghỉ phép: văn thư thu hồi giấy, nhân sự sửa sổ phép | Người nghỉ xin hủy, người duyệt cuối hoặc trưởng phòng xác nhận; giấy tự thu hồi, phép tự hoàn |
 | Nghỉ phép thì đơn chờ duyệt bị treo | Người được bàn giao tự nhận ủy quyền duyệt trong những ngày nghỉ |
 | Gọi điện hỏi phòng họp còn trống | Lịch phòng; CSDL chặn đặt trùng giờ |
 | Viết giấy xin xe, chờ hành chính ký | Đặt xe sinh đơn, hành chính duyệt thì giữ lịch |
@@ -44,7 +45,7 @@ Tài khoản mới: `hanhchinh@omniflow.local` (Quản lý hành chính).
 
 ## Chưa làm
 
-- Nghỉ nửa ngày; thâm niên chưa trừ thời gian nghỉ không lương dài.
+- Thâm niên chưa cộng thời gian học nghề, thử việc, làm việc ở nơi khác; hủy một phần kỳ nghỉ (rút ngắn).
 - Đặt lịch lặp, lệnh điều xe và nhật ký hành trình.
 - Khấu hao, kiểm kê, hội đồng thanh lý tài sản.
 - Biên bản giao nhận hồ sơ khi nộp lưu, tiêu hủy hồ sơ hết hạn.
