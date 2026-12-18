@@ -29,6 +29,7 @@ const schema = z.object({
   DEFEAT_CLIENT_IP_HEADERS: commaList,
   DEFEAT_TRUSTED_PROXIES: commaList,
   DEFEAT_SIGNING_CA_DIR: z.string().optional().or(z.literal("").transform(() => undefined)),
+  DEFEAT_SOFFICE_PATH: z.string().optional(),
   DEFEAT_SIGNING_SECRET: z.string().min(32).optional().or(z.literal("").transform(() => undefined)),
 });
 

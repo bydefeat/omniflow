@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
 
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, lte, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
+import { headers } from "next/headers";
+import { unstable_rethrow } from "next/navigation";
 
 import { type AuditActor, recordAudit } from "@/modules/audit/audit.service";
 import { departments } from "@/modules/departments/departments.schema";
@@ -9,6 +12,7 @@ import { ActionError } from "@/shared/libs/action.lib";
 import { db } from "@/shared/libs/db.lib";
 import { PG_ERRORS, pgErrorCode } from "@/shared/libs/db-error.lib";
 import { formatDateTime } from "@/shared/libs/format.lib";
+import { clientIp } from "@/shared/libs/request-ip.lib";
 import { getSession } from "@/shared/libs/session.lib";
 import { deleteStoredFile, readStoredFile, saveFile } from "@/shared/libs/storage.lib";
 
@@ -26,11 +30,26 @@ import {
   SIGNATURE_IMAGE_MIN_SIDE,
   SIGNED_AT_TOLERANCE_MS,
 } from "./signatures.constant";
-import type { OrganizationSignInput, PersonSignInput, SignResult, VerifyResult } from "./signatures.contract";
+import type {
+  OrganizationSignInput,
+  PersonSignInput,
+  SignatureRecordInfo,
+  SignConsent,
+  SignMode,
+  SignResult,
+  VerifyResult,
+} from "./signatures.contract";
 import { decryptPrivateKey, encryptPrivateKey, issueCertificate, pemToDer, WrongSecretError } from "./signatures.crypto";
 import { signPdfBytes, verifySignedPdf } from "./signatures.pdf";
 import { InternalCaProvider } from "./signatures.provider";
-import { signingCertificates, userSignatureImages } from "./signatures.schema";
+import {
+  legalRepresentatives,
+  signatureRecords,
+  signerProfiles,
+  signingAuthorizations,
+  signingCertificates,
+  userSignatureImages,
+} from "./signatures.schema";
 
 type Certificate = typeof signingCertificates.$inferSelect;
 
@@ -46,11 +65,6 @@ async function userActor(userId: string): Promise<AuditActor> {
   const [row] = await db.select({ id: user.id, name: user.name, email: user.email }).from(user).where(eq(user.id, userId));
   if (!row) throw new ActionError("NOT_FOUND", "Không tìm thấy người dùng");
   return row;
-}
-
-async function currentActor(): Promise<AuditActor> {
-  const session = await getSession().catch(() => null);
-  return session ? { id: session.user.id, name: session.user.name, email: session.user.email } : SYSTEM_ACTOR;
 }
 
 async function activeCertificate(kind: "PERSON" | "ORGANIZATION", userId?: string) {
@@ -222,9 +236,16 @@ export async function revokeCertificate(actor: AuditActor, certificateId: string
 export async function issueOrganizationCertificate(actor: AuditActor) {
   const ca = await getRootCa();
   const secret = signingSecret();
+  const representative = await currentLegalRepresentative();
   const { certificate, privateKey } = issueCertificate(
     ca,
-    { commonName: ORGANIZATION_NAME, organization: ORGANIZATION_SHORT_NAME },
+    {
+      commonName: ORGANIZATION_NAME,
+      organization: ORGANIZATION_SHORT_NAME,
+      organizationalUnit: representative
+        ? `Đại diện theo pháp luật: ${representative.name} - ${representative.title}`
+        : undefined,
+    },
     CERTIFICATE_YEARS,
   );
   return db.transaction(async (tx) => {
@@ -334,11 +355,117 @@ export async function removeSignatureImage(actor: AuditActor, ownerUserId: strin
   if (removed) await deleteStoredFile(removed.storageKey);
 }
 
+async function requestMeta() {
+  try {
+    const requestHeaders = await headers();
+    return { ipAddress: await clientIp(), userAgent: requestHeaders.get("user-agent")?.slice(0, 500) ?? null };
+  } catch (error) {
+    unstable_rethrow(error);
+    return { ipAddress: null, userAgent: null };
+  }
+}
+
+function assertConsent(pdf: Uint8Array, consent: SignConsent | undefined) {
+  if (consent && consent.previewSha256 !== sha256Hex(pdf)) {
+    throw new ActionError("CONFLICT", "Tài liệu đã thay đổi so với bản bạn đã xem. Vui lòng tải lại và kiểm tra trước khi ký");
+  }
+}
+
+export async function currentLegalRepresentative() {
+  const [row] = await db
+    .select({ userId: legalRepresentatives.userId, title: legalRepresentatives.title, name: user.name })
+    .from(legalRepresentatives)
+    .innerJoin(user, eq(user.id, legalRepresentatives.userId))
+    .where(isNull(legalRepresentatives.validTo));
+  return row;
+}
+
+export async function setLegalRepresentative(actor: AuditActor, userId: string, title: string) {
+  const [target] = await db.select({ name: user.name, banned: user.banned }).from(user).where(eq(user.id, userId));
+  if (!target || target.banned) throw new ActionError("UNPROCESSABLE_CONTENT", "Người được chọn không tồn tại hoặc đang bị khóa");
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('omniflow:legal-representative'))`);
+    await tx.update(legalRepresentatives).set({ validTo: new Date() }).where(isNull(legalRepresentatives.validTo));
+    await tx.insert(legalRepresentatives).values({ userId, title, appointedById: actor.id });
+    await recordAudit(tx, actor, {
+      action: "LEGAL_REPRESENTATIVE_SET",
+      targetType: "user",
+      targetId: userId,
+      summary: `Đặt người đại diện theo pháp luật: ${target.name} - ${title}`,
+    });
+  });
+  return issueOrganizationCertificate(actor);
+}
+
+export async function activeAuthorization(granteeId: string, scope: "ORGANIZATION_SEAL" | "SIGN_ON_BEHALF", grantorId?: string) {
+  const now = new Date();
+  const [row] = await db
+    .select()
+    .from(signingAuthorizations)
+    .where(
+      and(
+        eq(signingAuthorizations.granteeId, granteeId),
+        eq(signingAuthorizations.scope, scope),
+        eq(signingAuthorizations.status, "ACTIVE"),
+        lte(signingAuthorizations.validFrom, now),
+        gt(signingAuthorizations.validTo, now),
+        grantorId ? eq(signingAuthorizations.grantorId, grantorId) : undefined,
+      ),
+    )
+    .orderBy(signingAuthorizations.validTo);
+  return row;
+}
+
+async function resolvePersonalMode(signerUserId: string, mode: SignMode, onBehalfOfUserId?: string) {
+  if (mode === "DIRECT") return { onBehalfOfUserId: null, authorizationId: null, note: undefined };
+  if (mode === "KT") {
+    const [profile] = await db.select().from(signerProfiles).where(eq(signerProfiles.userId, signerUserId));
+    if (!profile?.isDeputy) {
+      throw new ActionError("FORBIDDEN", "Chỉ cấp phó được giao (quản trị viên đánh dấu) mới được ký thay (KT.)");
+    }
+    return { onBehalfOfUserId: onBehalfOfUserId ?? null, authorizationId: null, note: undefined };
+  }
+  const authorization = await activeAuthorization(signerUserId, "SIGN_ON_BEHALF", onBehalfOfUserId);
+  if (!authorization) {
+    throw new ActionError(
+      "FORBIDDEN",
+      `Ký ${mode === "TUQ" ? "TUQ." : "TL."} cần giấy ủy quyền còn hiệu lực. Liên hệ quản trị viên để ghi nhận văn bản ủy quyền`,
+    );
+  }
+  return {
+    onBehalfOfUserId: authorization.grantorId,
+    authorizationId: authorization.id,
+    note: `Theo văn bản ủy quyền số ${authorization.documentNumber}`,
+  };
+}
+
+async function resolveOrganizationActor(actorUserId: string | undefined) {
+  const actorId = actorUserId ?? (await getSession().catch(() => null))?.user.id;
+  if (!actorId) throw new ActionError("NOT_AUTHORIZED", "Cần xác định người thực hiện ký số tổ chức");
+  const representative = await currentLegalRepresentative();
+  if (!representative) {
+    throw new ActionError("PRECONDITION_FAILED", "Chưa khai báo người đại diện theo pháp luật của tổ chức");
+  }
+  if (representative.userId === actorId) {
+    return { actorId, representative, authorizationId: null, onBehalfOfUserId: null };
+  }
+  const authorization = await activeAuthorization(actorId, "ORGANIZATION_SEAL", representative.userId);
+  if (!authorization) {
+    throw new ActionError(
+      "FORBIDDEN",
+      "Chỉ người đại diện theo pháp luật hoặc người được ủy quyền bằng văn bản còn hiệu lực mới được ký số tổ chức",
+    );
+  }
+  return { actorId, representative, authorizationId: authorization.id, onBehalfOfUserId: representative.userId };
+}
+
 export async function signPdfAsPerson(input: PersonSignInput): Promise<SignResult> {
   assertSignedAt(input.appearance.signedAt);
+  assertConsent(input.pdf, input.consent);
   const certificate = await activeCertificate("PERSON", input.signerUserId);
   assertUsable(certificate, "Bạn chưa kích hoạt chữ ký số. Vào Hồ sơ → Chữ ký số để đặt mã PIN");
   const actor = await userActor(input.signerUserId);
+  const delegation = await resolvePersonalMode(input.signerUserId, input.appearance.mode, input.onBehalfOfUserId);
   const key = await unlockPersonalKey(certificate, input.pin, actor);
   const imagePng = input.appearance.imagePng ?? (await storedImage(input.signerUserId));
   const provider = new InternalCaProvider(key, [pemToDer(certificate.certificatePem), await rootCaDer()]);
@@ -347,20 +474,43 @@ export async function signPdfAsPerson(input: PersonSignInput): Promise<SignResul
     reason: input.reason,
     signerName: input.appearance.signerName,
     signedAt: input.appearance.signedAt,
-    appearance: { kind: "PERSON", appearance: { ...input.appearance, imagePng } },
+    appearance: { kind: "PERSON", appearance: { ...input.appearance, imagePng }, note: delegation.note },
   });
   const sha256 = sha256Hex(pdf);
-  await recordAudit(db, actor, {
-    action: "PDF_SIGNED",
-    targetType: "signing_certificate",
-    targetId: certificate.id,
-    summary: `Ký số ô "${input.slot.name}" (${input.reason})`,
-    changes: { field: input.slot.name, reason: input.reason, mode: input.appearance.mode, sha256 },
+  const recordId = await db.transaction(async (tx) => {
+    const [record] = await tx
+      .insert(signatureRecords)
+      .values({
+        certificateId: certificate.id,
+        signerUserId: input.signerUserId,
+        kind: "PERSON",
+        mode: input.appearance.mode,
+        onBehalfOfUserId: delegation.onBehalfOfUserId,
+        authorizationId: delegation.authorizationId,
+        fieldName: input.slot.name,
+        reason: input.reason.slice(0, 300),
+        sha256Before: sha256Hex(input.pdf),
+        sha256After: sha256,
+        consentStatement: input.consent?.statement ?? null,
+        signedAt: input.appearance.signedAt,
+        ...(await requestMeta()),
+      })
+      .returning({ id: signatureRecords.id });
+    await recordAudit(tx, actor, {
+      action: "PDF_SIGNED",
+      targetType: "signing_certificate",
+      targetId: certificate.id,
+      summary: `Ký số ô "${input.slot.name}" (${input.reason})`,
+      changes: { field: input.slot.name, reason: input.reason, mode: input.appearance.mode, sha256, recordId: record.id },
+    });
+    return record.id;
   });
-  return { pdf, certificateId: certificate.id, sha256 };
+  return { pdf, certificateId: certificate.id, sha256, recordId };
 }
 
 export async function signPdfAsOrganization(input: OrganizationSignInput): Promise<SignResult> {
+  assertConsent(input.pdf, input.consent);
+  const { actorId, representative, authorizationId, onBehalfOfUserId } = await resolveOrganizationActor(input.actorUserId);
   const certificate = await activeCertificate("ORGANIZATION");
   assertUsable(certificate, "Chưa có chứng thư số tổ chức. Quản trị viên cần cấp tại trang Chữ ký số");
   const key = decryptPrivateKey(certificate.encryptedPrivateKey, signingSecret(), certificate.serialNumber);
@@ -369,28 +519,99 @@ export async function signPdfAsOrganization(input: OrganizationSignInput): Promi
   const provider = new InternalCaProvider(key, [pemToDer(certificate.certificatePem), await rootCaDer()]);
   const pdf = await signPdfBytes(input.pdf, provider, {
     slot: input.slot,
-    reason: input.reason,
+    reason: `${input.reason}. Đại diện theo pháp luật: ${representative.name} - ${representative.title}`,
     signerName: ORGANIZATION_NAME,
     signedAt,
     appearance: { kind: "ORGANIZATION", organizationName: ORGANIZATION_NAME, signedAt, sealPng },
   });
   const sha256 = sha256Hex(pdf);
-  await recordAudit(db, await currentActor(), {
-    action: "PDF_SIGNED",
-    targetType: "signing_certificate",
-    targetId: certificate.id,
-    summary: `Ký số tổ chức ô "${input.slot.name}" (${input.reason})`,
-    changes: { field: input.slot.name, reason: input.reason, sha256 },
+  const actor = await userActor(actorId);
+  const recordId = await db.transaction(async (tx) => {
+    const [record] = await tx
+      .insert(signatureRecords)
+      .values({
+        certificateId: certificate.id,
+        signerUserId: actorId,
+        kind: "ORGANIZATION",
+        mode: authorizationId ? "TUQ" : "DIRECT",
+        onBehalfOfUserId,
+        authorizationId,
+        fieldName: input.slot.name,
+        reason: input.reason.slice(0, 300),
+        sha256Before: sha256Hex(input.pdf),
+        sha256After: sha256,
+        consentStatement: input.consent?.statement ?? null,
+        signedAt,
+        ...(await requestMeta()),
+      })
+      .returning({ id: signatureRecords.id });
+    await recordAudit(tx, actor, {
+      action: "PDF_SIGNED",
+      targetType: "signing_certificate",
+      targetId: certificate.id,
+      summary: `Ký số tổ chức ô "${input.slot.name}" (${input.reason})`,
+      changes: { field: input.slot.name, reason: input.reason, sha256, recordId: record.id, authorizationId },
+    });
+    return record.id;
   });
-  return { pdf, certificateId: certificate.id, sha256 };
+  return { pdf, certificateId: certificate.id, sha256, recordId };
+}
+
+const signer = alias(user, "signer");
+const principal = alias(user, "principal");
+
+async function recordInfo(sha256After: string): Promise<SignatureRecordInfo | null> {
+  const [row] = await db
+    .select({
+      kind: signatureRecords.kind,
+      signerName: signer.name,
+      mode: signatureRecords.mode,
+      onBehalfOfName: principal.name,
+      authorizationNumber: signingAuthorizations.documentNumber,
+      consentStatement: signatureRecords.consentStatement,
+      ipAddress: signatureRecords.ipAddress,
+      signedAt: signatureRecords.signedAt,
+    })
+    .from(signatureRecords)
+    .leftJoin(signer, eq(signer.id, signatureRecords.signerUserId))
+    .leftJoin(principal, eq(principal.id, signatureRecords.onBehalfOfUserId))
+    .leftJoin(signingAuthorizations, eq(signingAuthorizations.id, signatureRecords.authorizationId))
+    .where(eq(signatureRecords.sha256After, sha256After));
+  if (!row) return null;
+  const [representative] =
+    row.kind === "ORGANIZATION"
+      ? await db
+          .select({ name: user.name, title: legalRepresentatives.title })
+          .from(legalRepresentatives)
+          .innerJoin(user, eq(user.id, legalRepresentatives.userId))
+          .where(
+            and(
+              lte(legalRepresentatives.validFrom, row.signedAt),
+              or(isNull(legalRepresentatives.validTo), gt(legalRepresentatives.validTo, row.signedAt)),
+            ),
+          )
+      : [];
+  return {
+    signerName: row.signerName,
+    mode: row.mode,
+    onBehalfOfName: row.onBehalfOfName,
+    authorizationNumber: row.authorizationNumber,
+    consentStatement: row.consentStatement,
+    ipAddress: row.ipAddress,
+    signedAt: row.signedAt,
+    legalRepresentative: representative ? `${representative.name} - ${representative.title}` : null };
 }
 
 export async function verifyPdf(pdf: Uint8Array): Promise<VerifyResult> {
-  return verifySignedPdf(pdf, await rootCaDer(), async (serialNumber) => {
+  const result = await verifySignedPdf(pdf, await rootCaDer(), async (serialNumber) => {
     const [row] = await db
       .select({ status: signingCertificates.status, revokedAt: signingCertificates.revokedAt })
       .from(signingCertificates)
       .where(eq(signingCertificates.serialNumber, serialNumber));
     return row && { revokedAt: row.status === "REVOKED" ? row.revokedAt : null };
   });
+  for (const signature of result.signatures) {
+    if (signature.revisionSha256) signature.record = await recordInfo(signature.revisionSha256);
+  }
+  return result;
 }

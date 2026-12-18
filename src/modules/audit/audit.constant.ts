@@ -23,6 +23,10 @@ export const AUDIT_ACTION_LABELS = {
   SIGNING_PIN_LOCKED: "Khóa ký số do sai PIN",
   SIGNATURE_IMAGE_UPDATED: "Cập nhật ảnh chữ ký/con dấu",
   PDF_SIGNED: "Ký số văn bản",
+  LEGAL_REPRESENTATIVE_SET: "Đặt người đại diện theo pháp luật",
+  SIGNER_PROFILE_UPDATED: "Cập nhật chức danh ký",
+  SIGNING_AUTHORIZATION_CREATED: "Ghi nhận văn bản ủy quyền ký",
+  SIGNING_AUTHORIZATION_REVOKED: "Thu hồi ủy quyền ký",
 } as const;
 
 export type AuditAction = keyof typeof AUDIT_ACTION_LABELS;

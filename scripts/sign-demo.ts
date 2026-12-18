@@ -18,7 +18,7 @@ const signers = [
 async function main() {
   await seedSignatures(signers.map((s) => s.email));
   const { slots, pdf: unsigned } = await renderSamplePdf();
-  let pdf = unsigned;
+  let pdf: Uint8Array = unsigned;
 
   for (const [i, signer] of signers.entries()) {
     const [row] = await db.select({ id: user.id, name: user.name }).from(user).where(eq(user.email, signer.email));
@@ -33,7 +33,13 @@ async function main() {
     pdf = result.pdf;
     console.info(`Đã ký ${slots[i].name} bởi ${row.name}, sha256 ${result.sha256}`);
   }
-  const organization = await signPdfAsOrganization({ pdf, slot: slots[2], reason: "Ký số của cơ quan, tổ chức" });
+  const [ceo] = await db.select({ id: user.id }).from(user).where(eq(user.email, "ceo@omniflow.local"));
+  const organization = await signPdfAsOrganization({
+    pdf,
+    slot: slots[2],
+    reason: "Ký số của cơ quan, tổ chức",
+    actorUserId: ceo.id,
+  });
   pdf = organization.pdf;
 
   const result = await verifyPdf(pdf);

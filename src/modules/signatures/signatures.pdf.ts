@@ -42,7 +42,7 @@ const TEXT_COLOR = "0.08 0.2 0.55 rg";
 export const MODE_PREFIX: Record<SignMode, string> = { DIRECT: "", KT: "KT. ", TL: "TL. ", TUQ: "TUQ. " };
 
 export type PdfAppearance =
-  | { kind: "PERSON"; appearance: SignAppearance }
+  | { kind: "PERSON"; appearance: SignAppearance; note?: string }
   | { kind: "ORGANIZATION"; organizationName: string; signedAt: Date; sealPng?: Uint8Array };
 
 export type PdfSignOptions = {
@@ -153,11 +153,12 @@ async function buildAppearance(doc: PDFDocument, width: number, height: number, 
 
   if (spec.kind === "PERSON") {
     const a = spec.appearance;
-    const size = Math.min(9, Math.max(5, height / 9));
+    const size = Math.min(9, Math.max(5, height / 10));
     const gap = size * 1.3;
     const lines: [keyof typeof fonts, string][] = [
       ["F2", `${MODE_PREFIX[a.mode]}${a.title}`.trim()],
       ["F1", `Ký bởi: ${a.signerName}`],
+      ...(spec.note ? [["F1", spec.note] as [keyof typeof fonts, string]] : []),
       ["F1", `Ngày ký: ${formatDateTime(a.signedAt)}`],
     ];
     const textHeight = lines.length * gap + pad;
@@ -345,6 +346,7 @@ export async function verifySignedPdf(pdf: Uint8Array, rootCaDer: Uint8Array, lo
       chainValid: false,
       revoked: false,
       coversWholeFile: c + d === pdf.length,
+      revisionSha256: c + d <= pdf.length ? createHash("sha256").update(pdf.subarray(0, c + d)).digest("hex") : "",
     };
     signatures.push(result);
     const wellFormed =
