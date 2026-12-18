@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { boolean, check, index, integer, numeric, pgEnum, pgTable, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/pg-core";
+import { boolean, check, date, index, integer, numeric, pgEnum, pgTable, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/pg-core";
 
 import { requests } from "@/modules/requests/requests.schema";
 import { user } from "@/modules/users/users.schema";
@@ -18,6 +18,9 @@ export const bookingResources = pgTable(
     plate: varchar({ length: 20 }),
     location: varchar({ length: 200 }),
     driverName: varchar({ length: 100 }),
+    fuelNorm: numeric({ precision: 4, scale: 1, mode: "number" }),
+    maintenanceDue: date({ mode: "string" }),
+    inspectionExpires: date({ mode: "string" }),
     active: boolean().notNull().default(true),
     ...timestamps,
   },
@@ -25,6 +28,7 @@ export const bookingResources = pgTable(
     uniqueIndex().on(t.name),
     uniqueIndex().on(t.plate),
     check("booking_resources_capacity", sql`${t.capacity} > 0`),
+    check("booking_resources_fuel_norm", sql`${t.fuelNorm} > 0`),
     check("booking_resources_vehicle_plate", sql`${t.kind} <> 'VEHICLE' or ${t.plate} is not null`),
   ],
 );

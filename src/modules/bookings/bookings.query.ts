@@ -120,6 +120,7 @@ export async function monthVehicleReport(month: string) {
       resourceId: bookingResources.id,
       name: bookingResources.name,
       plate: bookingResources.plate,
+      fuelNorm: bookingResources.fuelNorm,
       trips: sql<number>`count(*)::int`,
       km: sql<number>`sum(${vehicleTrips.odometerEnd} - ${vehicleTrips.odometerStart})::int`,
       minutes: sql<number>`round(sum(extract(epoch from ${vehicleTrips.actualEnd} - ${vehicleTrips.actualStart})) / 60)::int`,
@@ -130,7 +131,7 @@ export async function monthVehicleReport(month: string) {
     .innerJoin(bookings, eq(bookings.id, vehicleTrips.bookingId))
     .innerJoin(bookingResources, eq(bookingResources.id, bookings.resourceId))
     .where(and(isNotNull(vehicleTrips.loggedAt), ne(bookings.status, "CANCELLED"), gte(vehicleTrips.actualStart, from), lt(vehicleTrips.actualStart, to)))
-    .groupBy(bookingResources.id, bookingResources.name, bookingResources.plate)
+    .groupBy(bookingResources.id, bookingResources.name, bookingResources.plate, bookingResources.fuelNorm)
     .orderBy(asc(bookingResources.name));
 }
 

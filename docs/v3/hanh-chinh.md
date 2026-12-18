@@ -59,6 +59,14 @@ Phân hệ này thay ba việc mà văn phòng công ty thường làm bằng s�
 - Đã ghi nhật trình thì không sửa lệnh điều xe được nữa. Nhật trình vẫn sửa được.
 - Báo cáo sử dụng xe theo tháng (theo giờ đi thực tế) cho từng xe: số chuyến, tổng km, thời gian chạy, nhiên liệu, cầu đường và tổng chi phí.
 
+**Sửa các buổi sau của lịch họp định kỳ** (`editBookingSeries`)
+- Từ chi tiết một buổi, người đặt chuỗi hoặc Quản lý hành chính chọn "Sửa các buổi sau" để đổi giờ, phòng, nội dung cho buổi đó và các buổi sau chưa diễn ra, chưa hủy. Mỗi buổi giữ ngày của mình, kiểm tra khung giờ đặt và sức chứa phòng.
+- Tất cả hoặc không: chỉ cần một buổi trùng lịch (không tính các buổi của chính chuỗi) là không buổi nào bị sửa, hệ thống liệt kê các buổi trùng như khi đặt lịch lặp. Không trùng thì cập nhật cả chuỗi trong một giao dịch.
+
+**Định mức nhiên liệu, bảo dưỡng, đăng kiểm**
+- Định mức nhiên liệu (lít/100km, `fuel_norm`) khai cho từng xe. Báo cáo sử dụng xe tháng tính chi phí định mức = km × định mức / 100 × giá nhiên liệu (nhập trên báo cáo, mặc định 21.000 đ/lít) và gắn cờ "Vượt" khi chi phí nhiên liệu thực tế cao hơn, "Trong định mức" nếu không.
+- Hạn bảo dưỡng (`maintenance_due`) và hạn đăng kiểm (`inspection_expires`) của xe: bảng lịch tuần cảnh báo khi đăng kiểm còn dưới 30 ngày hay đã hết hạn, bảo dưỡng đến hạn hoặc quá hạn. Xe hết hạn đăng kiểm trước ngày kết thúc chuyến thì không lập được lệnh điều xe (kể cả khi đổi sang xe đó), danh sách chọn xe làm mờ xe này.
+
 ## 2. Tài sản và bàn giao (`src/modules/assets`)
 
 **Dữ liệu**
@@ -171,8 +179,8 @@ Phân hệ này thay ba việc mà văn phòng công ty thường làm bằng s�
   - lập hồ sơ, đưa văn bản, kết thúc, nộp lưu, in mục lục, kiểm tra quyền.
 
 ## Chưa làm
-- Lịch lặp chưa sửa hàng loạt được (đổi giờ hay đổi phòng cho cả chuỗi): hiện phải hủy các buổi sau rồi đặt chuỗi mới. Chưa có lặp theo tháng.
-- Lái xe chưa là tài khoản: lái xe không tự ghi nhật trình trên điện thoại được, người dùng xe hoặc hành chính ghi thay. Chưa có định mức nhiên liệu theo xe, chưa có lịch bảo dưỡng hay đăng kiểm, chưa xuất báo cáo xe ra Excel.
+- Sửa chuỗi lịch lặp chỉ theo kiểu tất cả hoặc không (chưa có tùy chọn bỏ qua buổi trùng), chưa đổi ngày trong tuần của chuỗi. Chưa có lặp theo tháng.
+- Lái xe chưa là tài khoản: lái xe không tự ghi nhật trình trên điện thoại được, người dùng xe hoặc hành chính ghi thay. Nhật trình ghi nhiên liệu bằng tiền nên so định mức theo giá nhiên liệu nhập trên báo cáo, chưa lưu số lít. Chưa xuất báo cáo xe ra Excel.
 - Lưới giờ chưa kéo thả để đặt hay dời lịch.
 - Khấu hao chưa tính theo ngày trong tháng tăng/giảm, chưa có phương pháp số dư giảm dần hay theo sản lượng, chưa kiểm khung thời gian khấu hao theo Phụ lục 1 Thông tư 45, chưa có đánh giá lại hay nâng cấp làm tăng nguyên giá, chưa sinh bút toán (Nợ 627/641/642, Có 214).
 - Mỗi hồ sơ thanh lý chỉ gồm một tài sản. Kiểm kê chưa tự xử lý chênh lệch (ghi giảm tài sản thiếu, quy trách nhiệm bồi thường).
@@ -187,3 +195,12 @@ Phân hệ này thay ba việc mà văn phòng công ty thường làm bằng s�
 - Sequence mới: `asset_inventory_seq`, `asset_disposal_seq`, `archive_transfer_seq`, `record_destruction_seq`.
 - Bảng mới: `asset_depreciation_runs`, `asset_depreciation_lines`, `asset_inventories`, `asset_inventory_lines`, `asset_disposals` (chỉ mục duy nhất có điều kiện `asset_disposals_open_asset`), `archive_transfers`, `record_destructions`.
 - `case_files`: thêm `archive_transfer_id`, `destruction_id` (FK `on delete set null`, có chỉ mục); ràng buộc `case_files_archived` đổi thành `(status::text in ('ARCHIVED','DESTROYED')) = (archived_at is not null)`; thêm `case_files_permanent_kept`. Hai ràng buộc này so `status::text` vì `ALTER TYPE ... ADD VALUE 'DESTROYED'` và việc dùng giá trị mới không được nằm chung một giao dịch.
+
+## Thay đổi CSDL bổ sung (chưa có migration, điều phối viên sinh)
+```sql
+ALTER TABLE "user" ADD COLUMN "seniority_from" date;
+ALTER TABLE "booking_resources" ADD COLUMN "fuel_norm" numeric(4, 1);
+ALTER TABLE "booking_resources" ADD COLUMN "maintenance_due" date;
+ALTER TABLE "booking_resources" ADD COLUMN "inspection_expires" date;
+ALTER TABLE "booking_resources" ADD CONSTRAINT "booking_resources_fuel_norm" CHECK ("booking_resources"."fuel_norm" > 0);
+```

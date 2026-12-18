@@ -73,6 +73,7 @@ export const AUDIT_ACTION_LABELS = {
   HOLIDAY_SAVED: "Lưu ngày nghỉ lễ",
   HOLIDAY_DELETED: "Xóa ngày nghỉ lễ",
   LEAVE_CANCEL_REQUESTED: "Xin hủy kỳ nghỉ đã cấp giấy",
+  LEAVE_SHORTENED: "Rút ngắn kỳ nghỉ",
   LEAVE_CANCEL_CONFIRMED: "Xác nhận hủy kỳ nghỉ",
   LEAVE_CANCEL_REJECTED: "Không đồng ý hủy kỳ nghỉ",
 } as const;

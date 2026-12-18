@@ -9,8 +9,9 @@ Phần này đưa vào hệ thống các quy định về ngày phép, giờ là
 | Quy tắc | Cách hệ thống làm |
 |---|---|
 | 12 ngày làm việc/năm trong điều kiện bình thường (Điều 113.1.a) | Mặc định 12 ngày. Ngành nặng nhọc (14, 16 ngày) thì quản trị viên nhập tay số ngày được hưởng |
-| Cứ đủ 05 năm làm việc được thêm 01 ngày (Điều 114) | Thâm niên tính theo ngày vào làm (`user.hired_on`), số tháng đủ tính đến 31/12 của năm xét phép, trừ thời gian nghỉ không được tính là thời gian làm việc (mục "Thời gian nghỉ không tính là thời gian làm việc" bên dưới) |
+| Cứ đủ 05 năm làm việc được thêm 01 ngày (Điều 114) | Thâm niên tính từ `user.seniority_from` nếu có, không thì từ ngày vào làm (`user.hired_on`), số tháng đủ tính đến 31/12 của năm xét phép, trừ thời gian nghỉ không được tính là thời gian làm việc (mục "Thời gian nghỉ không tính là thời gian làm việc" bên dưới) |
 | Làm việc chưa đủ 12 tháng thì tính theo tỷ lệ số tháng (Điều 113.2, NĐ 145 Điều 66) | Người vào làm trong năm: số ngày = (12 + thâm niên) × số tháng / 12, làm tròn. Tháng vào làm được tính là một tháng nếu vào từ ngày 15 trở về trước (tương ứng mức ≥ 50% ngày làm việc của tháng) |
+| Thời gian học nghề, tập nghề, thử việc, làm việc trước đó được tính là thời gian làm việc (NĐ 145 Điều 65 khoản 1, 2) | Quản trị viên nhập "Tính thâm niên từ ngày" (`user.seniority_from`) trong trang Nghỉ phép & ngày lễ. Mốc này chỉ dùng để cộng ngày theo 5 năm; tỷ lệ năm đầu vẫn theo ngày vào làm |
 | Ngày phép không dùng hết có thể chuyển sang năm sau theo thỏa thuận (Điều 113.3) | Cột "Chuyển từ năm trước" do quản trị viên nhập |
 | Ngày nghỉ lễ, nghỉ hằng tuần không tính vào ngày phép | Chỉ đếm ngày làm việc: thứ Hai đến thứ Sáu, trừ các ngày trong bảng `holidays` |
 
@@ -54,6 +55,7 @@ Cách tính, nằm trong hàm thuần `excludedMonths` và `annualEntitlement` (
 | Từ chối, trả lại, rút về, hủy | Xóa dòng, ngày phép được hoàn lại |
 | Hủy đơn đã duyệt, giấy nghỉ phép chưa ban hành (nút "Hủy kỳ nghỉ") | Chỉ người đề xuất được hủy và chỉ trước ngày bắt đầu nghỉ. Đơn chuyển sang `CANCELLED`, giấy nghỉ phép chưa ban hành bị hủy, ngày phép được hoàn lại, ủy quyền tự tạo bị hủy, người đã duyệt nhận thông báo. Nếu kỳ nghỉ đã bắt đầu thì phải liên hệ nhân sự để điều chỉnh |
 | Xin hủy đơn đã hoàn thành, giấy nghỉ phép đã ban hành (nút "Xin hủy kỳ nghỉ") | Người đề xuất gửi lý do, chỉ trước ngày bắt đầu nghỉ. Dòng sổ ghi `cancel_requested_at`, `cancel_reason`. Người duyệt bước cuối và trưởng phòng của người đề xuất nhận thông báo. Một trong hai người vào trang duyệt đơn và chọn: **Đồng ý hủy kỳ nghỉ** thì giấy nghỉ phép đã ban hành bị thu hồi (trạng thái `RECALLED`, lý do thu hồi ghi tên người xác nhận và lý do hủy; văn bản đến nội bộ sinh từ giấy cũng bị thu hồi), đơn chuyển sang `CANCELLED`, ngày phép được hoàn lại, ủy quyền tự tạo bị hủy, người đề xuất và người theo dõi nhận thông báo. **Không đồng ý hủy** (bắt buộc ghi lý do) thì xóa yêu cầu hủy và báo người đề xuất. Mọi bước ghi nhật ký quản trị (`LEAVE_CANCEL_REQUESTED`, `LEAVE_CANCEL_CONFIRMED`, `LEAVE_CANCEL_REJECTED`). Nếu kỳ nghỉ đã bắt đầu thì không đồng ý hủy được nữa |
+| Rút ngắn kỳ nghỉ đã duyệt, giấy nghỉ phép chưa ban hành (nút "Rút ngắn kỳ nghỉ", `shortenApprovedLeave`) | Người đề xuất chọn ngày kết thúc mới: không trước ngày bắt đầu, không trước hôm nay, phải trước ngày kết thúc hiện tại; dùng được cả khi kỳ nghỉ đang diễn ra. Ngày cuối mới nghỉ trọn ngày (bỏ "chỉ buổi sáng" của ngày cuối cũ). Dòng sổ cập nhật `end_date`, `days` (tính lại theo nửa ngày và ngày lễ, `shortenedLeave`), tức là hoàn lại số ngày làm việc bị bỏ; biểu mẫu đơn cập nhật theo. Ủy quyền tự tạo còn hiệu lực kết thúc lúc 0 giờ ngày sau ngày kết thúc mới, người được ủy quyền nhận thông báo. Người đã duyệt và người theo dõi nhận thông báo kèm lý do; nhật ký `LEAVE_SHORTENED`. Đơn đã hoàn thành (đã cấp giấy nghỉ phép) bị chặn kèm hướng dẫn xin hủy rồi lập đơn mới, để giấy đã ban hành không lệch với sổ |
 
 Số ngày được lưu vào sổ lúc gửi đơn. Vì vậy nếu sau đó quản trị viên sửa lịch nghỉ lễ thì các đơn đã gửi không bị tính lại.
 
@@ -121,11 +123,17 @@ Mọi loại nghỉ của cùng một người đều không được trùng ng�
 | Thêm `starts_afternoon boolean not null default false`, `ends_morning boolean not null default false` | Ngày đầu nghỉ từ buổi chiều, ngày cuối chỉ nghỉ buổi sáng |
 | Thêm `cancel_requested_at timestamptz`, `cancel_reason varchar(500)`, ràng buộc `leave_records_cancel_reason` (hai cột cùng có hoặc cùng trống) | Yêu cầu hủy kỳ nghỉ đã cấp giấy đang chờ xác nhận |
 
+Bổ sung v4 (chưa có migration, điều phối viên sinh): `user.seniority_from date` (để trống thì lấy `hired_on`).
+
+```sql
+ALTER TABLE "user" ADD COLUMN "seniority_from" date;
+```
+
 Không cần chuyển dữ liệu: số nguyên cũ đổi sang `numeric` giữ nguyên giá trị, các cột mới có giá trị mặc định là nghỉ cả ngày và không có yêu cầu hủy. Seed tự thêm hai trường chọn buổi vào biểu mẫu LEAVE ở cơ sở dữ liệu cũ (chèn sau trường "Thời gian nghỉ", chạy lại nhiều lần không thêm trùng).
 
 ## 7. Điểm còn hạn chế
 
-- Thâm niên vẫn tính từ một ngày vào làm duy nhất; chưa cộng thời gian làm việc ở nơi khác hay thời gian học nghề, thử việc (Điều 65 khoản 1, 2). Chưa có loại nghỉ tai nạn lao động, bệnh nghề nghiệp (khoản 5, giới hạn 6 tháng).
+- Thời gian làm việc trước đó, học nghề, thử việc được tính bằng một mốc "Tính thâm niên từ" do quản trị viên nhập; khoảng gián đoạn giữa các thời kỳ phải tự trừ khi chọn mốc. Chưa có loại nghỉ tai nạn lao động, bệnh nghề nghiệp (khoản 5, giới hạn 6 tháng).
 - Đơn nghỉ không lương hoặc nghỉ ốm trải qua hai năm được cộng hết vào năm của ngày bắt đầu khi xét Điều 65.
-- Hủy một phần kỳ nghỉ (rút ngắn) chưa làm: phải hủy cả kỳ rồi gửi đơn mới.
+- Rút ngắn chỉ áp dụng cho đơn đã duyệt chưa cấp giấy nghỉ phép; đơn đã cấp giấy phải xin hủy rồi lập đơn mới. Chưa kéo dài kỳ nghỉ (phải lập đơn bổ sung).
 - Đơn nghỉ đã gửi trước khi nâng cấp chưa có dòng sổ. Khi đơn đó được duyệt, hệ thống ghi sổ mà không chặn.

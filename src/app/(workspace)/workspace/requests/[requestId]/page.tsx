@@ -14,7 +14,7 @@ import { RequestDocumentCard } from "@/modules/documents/components/request-docu
 import { getRequestOutgoing } from "@/modules/documents/documents.query";
 import { CloneRequestButton } from "@/modules/requests/components/clone-request-button";
 import { FinanceLink } from "@/modules/finance/components/finance-link";
-import { CancelApprovedLeaveButton, RequestLeaveInfo } from "@/modules/leave/components/request-leave-info";
+import { CancelApprovedLeaveButton, RequestLeaveInfo, ShortenLeaveButton } from "@/modules/leave/components/request-leave-info";
 import { getRequestLeave } from "@/modules/leave/leave.query";
 import { RequestPaymentCard } from "@/modules/finance/components/request-payment-card";
 import { getRequestLinks, getRequestPayment, hasFinanceSettings } from "@/modules/finance/finance.query";
@@ -76,6 +76,9 @@ export default async function RequestPage({ params }: PageProps<"/workspace/requ
             {open && <CancelRequestButton requestId={request.id} />}
             {request.status === "APPROVED" && leave && leave.startDate > vnDateOf(new Date()) && (
               <CancelApprovedLeaveButton requestId={request.id} />
+            )}
+            {request.status === "APPROVED" && leave && leave.endDate > vnDateOf(new Date()) && leave.endDate > leave.startDate && (
+              <ShortenLeaveButton requestId={request.id} startDate={leave.startDate} endDate={leave.endDate} />
             )}
             {request.status === "COMPLETED" && leave && !leave.cancelRequestedAt && leave.startDate > vnDateOf(new Date()) && (
               <CancelApprovedLeaveButton requestId={request.id} completed />

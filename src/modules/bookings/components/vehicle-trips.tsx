@@ -12,7 +12,9 @@ import { formatDateTime } from "@/shared/libs/format.lib";
 import { formatVnd } from "@/shared/libs/money.lib";
 
 import { dispatchVehicle, logTrip } from "../bookings.action";
+import { DEFAULT_FUEL_PRICE } from "../bookings.constant";
 import type { BookingRow, ResourceRow, TripRow, VehicleReportRow } from "../bookings.query";
+import { fuelNormCheck, inspectionBlocks } from "../bookings.service";
 
 type DispatchValues = { resourceId: string; driverName: string; driverPhone?: string; note?: string };
 type LogValues = {
@@ -184,7 +186,14 @@ function DispatchModal({ trip, vehicles, onClose }: { trip: TripRow | null; vehi
           <Select
             options={vehicles
               .filter((v) => v.active || v.id === trip?.resourceId)
-              .map((v) => ({ value: v.id, label: `${v.name} · ${v.plate} · ${v.capacity} chỗ`, disabled: Boolean(trip && v.capacity < trip.attendees) }))}
+              .map((v) => {
+                const expired = Boolean(trip && inspectionBlocks(v.inspectionExpires, new Date(trip.endsAt)));
+                return {
+                  value: v.id,
+                  label: `${v.name} · ${v.plate} · ${v.capacity} chỗ${expired ? " · hết hạn đăng kiểm" : ""}`,
+                  disabled: Boolean(trip && (v.capacity < trip.attendees || expired)),
+                };
+              })}
             onChange={(id) => {
               const driver = vehicles.find((v) => v.id === id)?.driverName;
               if (driver) form.setFieldValue("driverName", driver);
@@ -211,6 +220,7 @@ export function VehicleTrips({ month, week, trips, report, vehicles }: { month: 
   const router = useRouter();
   const [dispatching, setDispatching] = useState<TripRow | null>(null);
   const [logging, setLogging] = useState<TripRow | null>(null);
+  const [fuelPrice, setFuelPrice] = useState<number>(DEFAULT_FUEL_PRICE);
   const now = new Date();
 
   const tripColumns = [
@@ -263,6 +273,25 @@ export function VehicleTrips({ month, week, trips, report, vehicles }: { month: 
     { title: "Quãng đường", dataIndex: "km", width: 130, align: "right" as const, render: (v: number) => `${v.toLocaleString("vi-VN")} km` },
     { title: "Thời gian chạy", dataIndex: "minutes", width: 150, align: "right" as const, render: minutesText },
     { title: "Nhiên liệu", dataIndex: "fuelCost", width: 140, align: "right" as const, render: (v: string) => formatVnd(v) },
+    {
+      title: "Định mức nhiên liệu",
+      width: 210,
+      align: "right" as const,
+      render: (_: unknown, r: VehicleReportRow) => {
+        const check = fuelNormCheck({ km: r.km, fuelNorm: r.fuelNorm, fuelCost: r.fuelCost, fuelPrice });
+        if (!check) return r.fuelNorm === null ? <Typography.Text type="secondary">Chưa đặt định mức</Typography.Text> : "—";
+        return (
+          <Space size={4} wrap className="justify-end">
+            <span>
+              {r.fuelNorm} l/100km · {formatVnd(BigInt(check.normCost))}
+            </span>
+            <Tag color={check.over ? "error" : "success"}>
+              {check.over ? `Vượt ${formatVnd(BigInt(r.fuelCost) - BigInt(check.normCost))}` : "Trong định mức"}
+            </Tag>
+          </Space>
+        );
+      },
+    },
     { title: "Cầu đường", dataIndex: "tollCost", width: 140, align: "right" as const, render: (v: string) => formatVnd(v) },
     {
       title: "Tổng chi phí",
@@ -284,6 +313,18 @@ export function VehicleTrips({ month, week, trips, report, vehicles }: { month: 
           onChange={(v) => v && router.push(`/workspace/bookings?week=${week}&month=${v.format("YYYY-MM")}&tab=trips`)}
           aria-label="Chọn tháng"
         />
+        <Typography.Text strong className="ml-4">
+          Giá nhiên liệu
+        </Typography.Text>
+        <InputNumber
+          min={1}
+          max={1_000_000}
+          step={500}
+          value={fuelPrice}
+          onChange={(v) => v && setFuelPrice(v)}
+          addonAfter="đ/lít"
+          aria-label="Giá nhiên liệu"
+        />
       </div>
       <Typography.Title level={5}>Chuyến xe đã duyệt trong tháng</Typography.Title>
       <Table rowKey="id" size="small" dataSource={trips} columns={tripColumns} pagination={false} scroll={{ x: 1000 }} />
@@ -296,7 +337,7 @@ export function VehicleTrips({ month, week, trips, report, vehicles }: { month: 
         dataSource={report}
         columns={reportColumns}
         pagination={false}
-        scroll={{ x: 900 }}
+        scroll={{ x: 1100 }}
         locale={{ emptyText: "Chưa có chuyến nào ghi nhật trình trong tháng" }}
       />
       <DispatchModal trip={dispatching} vehicles={vehicles} onClose={() => setDispatching(null)} />

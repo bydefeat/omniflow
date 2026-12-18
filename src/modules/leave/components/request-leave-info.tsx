@@ -1,13 +1,14 @@
 "use client";
 
-import { CheckOutlined, CloseOutlined, StopOutlined } from "@ant-design/icons";
-import { Alert, App, Button, Input, Modal, Space } from "antd";
+import { CheckOutlined, CloseOutlined, ScissorOutlined, StopOutlined } from "@ant-design/icons";
+import { Alert, App, Button, DatePicker, Input, Modal, Space } from "antd";
+import dayjs, { type Dayjs } from "dayjs";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { formatDateTime } from "@/shared/libs/format.lib";
 
-import { cancelApprovedLeave, decideLeaveCancellation, requestLeaveCancellation } from "../leave.action";
+import { cancelApprovedLeave, decideLeaveCancellation, requestLeaveCancellation, shortenApprovedLeave } from "../leave.action";
 import type { RequestLeave } from "../leave.query";
 import { formatDays, leavePeriodText } from "../leave.service";
 
@@ -149,6 +150,65 @@ export function CancelApprovedLeaveButton({ requestId, completed = false }: { re
           maxLength={500}
           showCount
           placeholder="Lý do hủy"
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+        />
+      </Modal>
+    </>
+  );
+}
+
+export function ShortenLeaveButton({ requestId, startDate, endDate }: { requestId: string; startDate: string; endDate: string }) {
+  const router = useRouter();
+  const { message } = App.useApp();
+  const [open, setOpen] = useState(false);
+  const [end, setEnd] = useState<Dayjs | null>(null);
+  const [reason, setReason] = useState("");
+  const [loading, setLoading] = useState(false);
+  const today = dayjs().format("YYYY-MM-DD");
+  const min = startDate > today ? startDate : today;
+
+  async function submit() {
+    if (!end || !reason.trim()) return message.error("Vui lòng chọn ngày kết thúc mới và nhập lý do");
+    setLoading(true);
+    const [result, error] = await shortenApprovedLeave({ requestId, endDate: end.format("YYYY-MM-DD"), reason });
+    setLoading(false);
+    if (error) return message.error(error.message);
+    setOpen(false);
+    message.success(`Đã rút ngắn kỳ nghỉ còn ${formatDays(result.days)} ngày${result.restored ? `, hoàn lại ${formatDays(result.restored)} ngày phép` : ""}`);
+    router.refresh();
+  }
+
+  return (
+    <>
+      <Button icon={<ScissorOutlined />} onClick={() => setOpen(true)}>
+        Rút ngắn kỳ nghỉ
+      </Button>
+      <Modal
+        open={open}
+        title="Rút ngắn kỳ nghỉ đã được duyệt"
+        okText="Rút ngắn"
+        cancelText="Đóng"
+        confirmLoading={loading}
+        okButtonProps={{ disabled: !end || !reason.trim() }}
+        onOk={submit}
+        onCancel={() => setOpen(false)}
+      >
+        <p>Ngày phép của các ngày làm việc bị bỏ được hoàn lại, ủy quyền duyệt thay theo đơn kết thúc theo ngày mới, người đã duyệt được báo.</p>
+        <DatePicker
+          className="!mb-3 w-full"
+          format="DD/MM/YYYY"
+          placeholder="Nghỉ đến hết ngày"
+          aria-label="Ngày kết thúc mới"
+          value={end}
+          onChange={setEnd}
+          disabledDate={(d) => d.format("YYYY-MM-DD") < min || d.format("YYYY-MM-DD") >= endDate}
+        />
+        <Input.TextArea
+          rows={3}
+          maxLength={500}
+          showCount
+          placeholder="Lý do rút ngắn"
           value={reason}
           onChange={(e) => setReason(e.target.value)}
         />

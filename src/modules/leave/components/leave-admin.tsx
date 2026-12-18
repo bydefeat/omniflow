@@ -15,6 +15,7 @@ import { formatDays } from "../leave.service";
 
 type BalanceValues = {
   hiredOn?: Dayjs | null;
+  seniorityFrom?: Dayjs | null;
   override: boolean;
   entitledDays?: number | null;
   carriedDays: number;
@@ -37,6 +38,7 @@ export function LeaveAdmin({ year, rows, holidays }: { year: number; rows: Leave
   function edit(row: LeaveBalanceRow) {
     balanceForm.setFieldsValue({
       hiredOn: row.hiredOn ? dayjs(row.hiredOn) : null,
+      seniorityFrom: row.seniorityFrom ? dayjs(row.seniorityFrom) : null,
       override: row.overridden,
       entitledDays: row.entitled,
       carriedDays: row.carried,
@@ -54,6 +56,7 @@ export function LeaveAdmin({ year, rows, holidays }: { year: number; rows: Leave
       userId: editing.id,
       year,
       hiredOn: values.hiredOn ? values.hiredOn.format("YYYY-MM-DD") : null,
+      seniorityFrom: values.seniorityFrom ? values.seniorityFrom.format("YYYY-MM-DD") : null,
       entitledDays: values.override ? (values.entitledDays ?? 0) : null,
       carriedDays: values.carriedDays ?? 0,
       adjustment: values.adjustment ?? 0,
@@ -114,7 +117,7 @@ export function LeaveAdmin({ year, rows, holidays }: { year: number; rows: Leave
                   showIcon
                   className="!mb-4"
                   title="Cách tính"
-                  description="12 ngày/năm (Điều 113 BLLĐ 2019), cộng 1 ngày cho mỗi đủ 5 năm làm việc tính đến 31/12 (Điều 114). Người vào làm trong năm được tính theo tỷ lệ số tháng làm việc; tháng vào làm từ ngày 15 trở về trước được tính đủ tháng. Chỉ đơn Nghỉ phép năm trừ vào số dư, trừ khi đơn được duyệt bước cuối và hoàn lại khi đơn bị hủy."
+                  description="12 ngày/năm (Điều 113 BLLĐ 2019), cộng 1 ngày cho mỗi đủ 5 năm làm việc tính đến 31/12 (Điều 114), thâm niên tính từ ngày vào làm hoặc mốc “Tính thâm niên từ” nếu có thời gian thử việc, học nghề trước đó (Điều 65 NĐ 145/2020). Người vào làm trong năm được tính theo tỷ lệ số tháng làm việc; tháng vào làm từ ngày 15 trở về trước được tính đủ tháng. Chỉ đơn Nghỉ phép năm trừ vào số dư, trừ khi đơn được duyệt bước cuối và hoàn lại khi đơn bị hủy."
                 />
                 <Table
                   rowKey="id"
@@ -124,6 +127,10 @@ export function LeaveAdmin({ year, rows, holidays }: { year: number; rows: Leave
                   columns={[
                     { title: "Nhân viên", render: (_, row) => `${row.name} (${row.employeeCode})` },
                     { title: "Ngày vào làm", dataIndex: "hiredOn", render: (v: string | null) => (v ? formatDate(v) : "—") },
+                    {
+                      title: "Tính thâm niên từ",
+                      render: (_, row) => (row.seniorityFrom ? formatDate(row.seniorityFrom) : row.hiredOn ? formatDate(row.hiredOn) : "—"),
+                    },
                     {
                       title: "Được hưởng",
                       align: "right",
@@ -226,6 +233,13 @@ export function LeaveAdmin({ year, rows, holidays }: { year: number; rows: Leave
       >
         <Form form={balanceForm} layout="vertical" requiredMark={false}>
           <Form.Item name="hiredOn" label="Ngày vào làm" extra="Dùng để tính thâm niên và ngày phép theo tỷ lệ">
+            <DatePicker className="w-full" format="DD/MM/YYYY" />
+          </Form.Item>
+          <Form.Item
+            name="seniorityFrom"
+            label="Tính thâm niên từ ngày"
+            extra="Để trống thì lấy ngày vào làm. Nhập ngày bắt đầu thử việc, học nghề hoặc thời gian làm việc trước đó được tính (Điều 65 khoản 1, 2 Nghị định 145/2020/NĐ-CP)"
+          >
             <DatePicker className="w-full" format="DD/MM/YYYY" />
           </Form.Item>
           <Form.Item name="override" valuePropName="checked">

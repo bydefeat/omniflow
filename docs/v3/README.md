@@ -53,8 +53,8 @@ Tài khoản mới: `hanhchinh@omniflow.local` (Quản lý hành chính).
 
 ## Chưa làm
 
-- Thâm niên chưa cộng thời gian học nghề, thử việc, làm việc ở nơi khác; hủy một phần kỳ nghỉ (rút ngắn).
-- Sửa hàng loạt lịch lặp; lái xe tự ghi nhật trình; định mức nhiên liệu, bảo dưỡng xe.
+- Rút ngắn kỳ nghỉ đã cấp giấy nghỉ phép (hiện phải xin hủy rồi lập đơn mới); loại nghỉ tai nạn lao động, bệnh nghề nghiệp.
+- Lái xe tự ghi nhật trình; lịch lặp theo tháng; xuất báo cáo xe ra Excel.
 - Khấu hao theo ngày trong tháng, bút toán khấu hao; thanh lý nhiều tài sản trong một hồ sơ; tự xử lý chênh lệch kiểm kê.
 - Quyết định thanh lý và quyết định hủy tài liệu chưa sinh qua văn bản đi (số quyết định nhập tay); Mục lục hồ sơ toàn phông.
 - Phiếu chi lưu SHA-256 nội dung phiếu theo từng ô ký (kiểm lại trên trang và PDF) nhưng chưa ký PAdES/CAdES bằng chứng thư công cộng; sổ cái chỉ gồm bút toán phiếu chi; chưa định khoản phiếu thu.
