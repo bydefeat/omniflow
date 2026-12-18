@@ -73,7 +73,7 @@ Bucket S3/R2 phải **riêng tư**: tệp chỉ tải được qua `/api/files/<
 
 ```bash
 sudo mkdir -p /var/backups/omniflow && sudo chown omniflow /var/backups/omniflow
-sudo -u omniflow /opt/omniflow/repo/scripts/deploy.sh   # tạo release đầu tiên: build + sao lưu + migrate
+sudo -u omniflow /opt/omniflow/repo/scripts/deploy.sh   # tạo release đầu tiên: build + sao lưu + migrate + trigger bảo vệ (db:guards)
 cd /opt/omniflow/current
 sudo -u omniflow npm run db:seed      # chỉ lần đầu: phòng ban Ban Giám đốc + tài khoản quản trị
 ```

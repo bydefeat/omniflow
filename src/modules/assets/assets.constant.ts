@@ -46,7 +46,7 @@ export const ASSET_BUY_TYPE = "ASSET_BUY";
 
 export const TOOL_MAX_ALLOCATION_MONTHS = 36;
 
-export const DIRECTOR_ROLES = ["ceo", "admin"] as const;
+export const DIRECTOR_ROLES = ["ceo"] as const;
 
 export const DEPRECIATION_STATUS_META = {
   DRAFT: { label: "Bản nháp", color: "processing" },

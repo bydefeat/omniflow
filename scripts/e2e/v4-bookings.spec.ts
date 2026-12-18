@@ -195,6 +195,8 @@ test("B2: đơn xe bị trả lại thì sửa lịch xe dời khung giờ, duy�
   expect((await callAction(employee, "logTrip", log))[1]).toBeNull();
   const [trip] = await sql`select odometer_end - odometer_start as km, fuel_cost::text, logged_at from vehicle_trips where booking_id = ${booked!.id}`;
   expect(trip).toMatchObject({ km: 64, fuel_cost: "420000" });
+  const [, rewrite] = await callAction(employee, "logTrip", { ...log, fuelCost: "990000" });
+  expect(rewrite?.code).toBe("CONFLICT");
   const [, locked] = await callAction(office, "dispatchVehicle", dispatch);
   expect(locked?.message).toContain("đã ghi nhật trình");
 

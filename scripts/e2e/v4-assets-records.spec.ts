@@ -138,6 +138,8 @@ test("TS2: khấu hao tháng tính lại được khi chưa khóa, khóa sổ b�
   expect((await callAction(await apiAs("accountant"), "postDepreciation", { period }))[1]).toBeNull();
   const [, rerun] = await callAction(office, "runDepreciation", { period });
   expect(rerun?.code).toBe("CONFLICT");
+  const [, backwards] = await callAction(office, "runDepreciation", { period: "2020-01" });
+  expect(backwards?.code).toBe("PRECONDITION_FAILED");
 
   const csv = await office.get(`/api/assets/depreciation?period=${period}`);
   expect(csv.status()).toBe(200);

@@ -37,4 +37,4 @@ export const DESTRUCTION_STATUS_META = {
 
 export type DestructionStatus = keyof typeof DESTRUCTION_STATUS_META;
 
-export const DESTRUCTION_DECIDER_ROLES = ["ceo", "admin"] as const;
+export const DESTRUCTION_DECIDER_ROLES = ["ceo"] as const;

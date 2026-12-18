@@ -11,6 +11,7 @@ import {
   formatHandoverCode,
   isPeriod,
   nextSequence,
+  periodCharge,
   periodFromIndex,
   periodIndex,
   residualAt,
@@ -123,4 +124,21 @@ test("chênh lệch kiểm kê", () => {
   assert.equal(countDiscrepancy({ result: "DAMAGED", bookStatus: "IN_USE" }), "Hư hỏng, sổ sách ghi đang dùng");
   assert.equal(countDiscrepancy({ result: "FOUND", bookStatus: "BROKEN" }), "Sổ sách ghi hỏng, thực tế dùng tốt");
   assert.equal(countDiscrepancy({ result: null, bookStatus: "IN_USE" }), null);
+});
+
+test("trích kỳ: chưa có kỳ khóa sổ thì chỉ trích tháng này, tài sản ghi muộn được trích bù từ kỳ khóa sổ đầu tiên", () => {
+  const asset = { cost: 1_200_000n, months: 12, startDate: "2026-01-10" };
+  assert.equal(periodCharge(asset, "2026-06", { sum: 0n, firstPeriod: null }).amount, 100_000n);
+  assert.equal(periodCharge(asset, "2026-06", { sum: 0n, firstPeriod: "2026-01" }).amount, 600_000n);
+  assert.equal(periodCharge(asset, "2026-06", { sum: 500_000n, firstPeriod: "2026-01" }).amount, 100_000n);
+  assert.equal(periodCharge(asset, "2026-06", { sum: 0n, firstPeriod: "2026-04" }).amount, 300_000n);
+  const old = { cost: 1_200_000n, months: 12, startDate: "2025-01-10" };
+  assert.equal(periodCharge(old, "2026-06", { sum: 0n, firstPeriod: null }).amount, 0n);
+  let posted = 0n;
+  for (let i = 0; i < 12; i++) {
+    const period = periodFromIndex(periodIndex("2026-01") + i);
+    if (i === 3) continue;
+    posted += periodCharge(asset, period, { sum: posted, firstPeriod: "2026-01" }).amount;
+  }
+  assert.equal(posted, 1_200_000n);
 });

@@ -91,6 +91,13 @@ export function depreciationFor(asset: DepreciableAsset, period: string) {
   };
 }
 
+export function periodCharge(asset: DepreciableAsset, period: string, posted: { sum: bigint; firstPeriod: string | null }) {
+  const ideal = depreciationFor(asset, period);
+  const openingPeriod = periodFromIndex(periodIndex(posted.firstPeriod ?? period) - 1);
+  const opening = depreciationFor(asset, openingPeriod).accumulated;
+  return { amount: ideal.accumulated - opening - posted.sum, accumulated: ideal.accumulated, remaining: ideal.remaining };
+}
+
 export function residualAt(asset: DepreciableAsset, date: string) {
   return depreciationFor({ ...asset, disposedDate: date }, date.slice(0, 7)).remaining;
 }

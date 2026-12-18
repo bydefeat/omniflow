@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq, gt, gte, inArray, isNull, like, ne, sql } from "drizzle-orm";
+import { and, eq, gt, gte, inArray, isNull, like, lt, ne, sql } from "drizzle-orm";
 
 import { departments } from "@/modules/departments/departments.schema";
 import { getOrganization, titleForRoles, vietnamToday, vietnamYear } from "@/modules/documents/documents.service";
@@ -36,6 +36,7 @@ import {
   formatHandoverCode,
   formatSequenceCode,
   nextSequence,
+  periodCharge,
   residualAt,
   unitsAvailable,
 } from "./assets.service";
@@ -296,6 +297,63 @@ async function lockedRun(tx: Tx, period: string) {
   return run;
 }
 
+async function refreshRun(tx: Tx, period: string, actorId: string, existing: typeof assetDepreciationRuns.$inferSelect | undefined) {
+  const [pending] = await tx
+    .select({ period: assetDepreciationRuns.period })
+    .from(assetDepreciationRuns)
+    .where(and(lt(assetDepreciationRuns.period, period), ne(assetDepreciationRuns.status, "POSTED")))
+    .limit(1);
+  if (pending) throw new ActionError("PRECONDITION_FAILED", `Kỳ ${pending.period} chưa khóa sổ; khóa sổ theo thứ tự từng kỳ`);
+  const [later] = await tx
+    .select({ period: assetDepreciationRuns.period })
+    .from(assetDepreciationRuns)
+    .where(and(gt(assetDepreciationRuns.period, period), eq(assetDepreciationRuns.status, "POSTED")))
+    .limit(1);
+  if (later) throw new ActionError("PRECONDITION_FAILED", `Đã khóa sổ kỳ ${later.period}; không tính lại kỳ trước đó`);
+  const posted = await tx
+    .select({ assetId: assetDepreciationLines.assetId, amount: sql<string>`sum(${assetDepreciationLines.amount})::text` })
+    .from(assetDepreciationLines)
+    .innerJoin(assetDepreciationRuns, eq(assetDepreciationRuns.id, assetDepreciationLines.runId))
+    .where(and(eq(assetDepreciationRuns.status, "POSTED"), lt(assetDepreciationRuns.period, period)))
+    .groupBy(assetDepreciationLines.assetId);
+  const postedBefore = new Map(posted.map((row) => [row.assetId, BigInt(row.amount)]));
+  const [first] = await tx
+    .select({ period: sql<string | null>`min(${assetDepreciationRuns.period})` })
+    .from(assetDepreciationRuns)
+    .where(and(eq(assetDepreciationRuns.status, "POSTED"), lt(assetDepreciationRuns.period, period)));
+  const rows = await tx.select().from(assets);
+  const lines = rows
+    .map((asset) => ({
+      assetId: asset.id,
+      ...periodCharge(depreciableOf(asset), period, { sum: postedBefore.get(asset.id) ?? 0n, firstPeriod: first?.period ?? null }),
+    }))
+    .filter((line) => line.amount > 0n);
+  const total = lines.reduce((sum, line) => sum + line.amount, 0n);
+  const [run] = existing
+    ? await tx
+        .update(assetDepreciationRuns)
+        .set({ totalAmount: total.toString(), assetCount: lines.length, createdById: actorId })
+        .where(eq(assetDepreciationRuns.id, existing.id))
+        .returning({ id: assetDepreciationRuns.id })
+    : await tx
+        .insert(assetDepreciationRuns)
+        .values({ period, totalAmount: total.toString(), assetCount: lines.length, createdById: actorId })
+        .returning({ id: assetDepreciationRuns.id });
+  await tx.delete(assetDepreciationLines).where(eq(assetDepreciationLines.runId, run.id));
+  if (lines.length) {
+    await tx.insert(assetDepreciationLines).values(
+      lines.map((line) => ({
+        runId: run.id,
+        assetId: line.assetId,
+        amount: line.amount.toString(),
+        accumulated: line.accumulated.toString(),
+        remaining: line.remaining.toString(),
+      })),
+    );
+  }
+  return { id: run.id, total, count: lines.length };
+}
+
 export const runDepreciation = authedProcedure
   .createServerAction()
   .input(periodInput)
@@ -305,34 +363,8 @@ export const runDepreciation = authedProcedure
     return db.transaction(async (tx) => {
       const existing = await lockedRun(tx, input.period);
       if (existing?.status === "POSTED") throw new ActionError("CONFLICT", `Kỳ ${input.period} đã khóa sổ, không tính lại được`);
-      const rows = await tx.select().from(assets);
-      const lines = rows
-        .map((asset) => ({ assetId: asset.id, ...depreciationFor(depreciableOf(asset), input.period) }))
-        .filter((line) => line.amount > 0n);
-      const total = lines.reduce((sum, line) => sum + line.amount, 0n);
-      const [run] = existing
-        ? await tx
-            .update(assetDepreciationRuns)
-            .set({ totalAmount: total.toString(), assetCount: lines.length, createdById: ctx.user.id })
-            .where(eq(assetDepreciationRuns.id, existing.id))
-            .returning({ id: assetDepreciationRuns.id })
-        : await tx
-            .insert(assetDepreciationRuns)
-            .values({ period: input.period, totalAmount: total.toString(), assetCount: lines.length, createdById: ctx.user.id })
-            .returning({ id: assetDepreciationRuns.id });
-      await tx.delete(assetDepreciationLines).where(eq(assetDepreciationLines.runId, run.id));
-      if (lines.length) {
-        await tx.insert(assetDepreciationLines).values(
-          lines.map((line) => ({
-            runId: run.id,
-            assetId: line.assetId,
-            amount: line.amount.toString(),
-            accumulated: line.accumulated.toString(),
-            remaining: line.remaining.toString(),
-          })),
-        );
-      }
-      return { period: input.period, total: total.toString(), count: lines.length };
+      const run = await refreshRun(tx, input.period, ctx.user.id, existing);
+      return { period: input.period, total: run.total.toString(), count: run.count };
     });
   });
 
@@ -345,6 +377,7 @@ export const postDepreciation = authedProcedure
       const run = await lockedRun(tx, input.period);
       if (!run) throw new ActionError("NOT_FOUND", "Chưa tính khấu hao kỳ này");
       if (run.status === "POSTED") throw new ActionError("CONFLICT", "Kỳ này đã khóa sổ");
+      await refreshRun(tx, input.period, run.createdById, run);
       await tx
         .update(assetDepreciationRuns)
         .set({ status: "POSTED", postedAt: new Date(), postedById: ctx.user.id })

@@ -1,6 +1,6 @@
 "use server";
 
-import { and, asc, eq, gt, gte, like, lt, ne, sql } from "drizzle-orm";
+import { and, asc, eq, gt, gte, isNull, like, lt, ne, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
 import { cancelRequest, submitRequest } from "@/modules/approvals/approvals.action";
@@ -335,11 +335,13 @@ export const logTrip = authedProcedure
   .input(tripLogInput)
   .handler(async ({ input, ctx }) => {
     const [row] = await db
-      .select({ booking: bookings, tripId: vehicleTrips.id })
+      .select({ booking: bookings, tripId: vehicleTrips.id, loggedAt: vehicleTrips.loggedAt })
       .from(bookings)
       .innerJoin(vehicleTrips, eq(vehicleTrips.bookingId, bookings.id))
       .where(eq(bookings.id, input.bookingId));
     if (!row) throw new ActionError("NOT_FOUND", "Chuyến xe chưa có lệnh điều xe");
+    const manager = isOfficeManager(ctx.user.role);
+    if (row.loggedAt && !manager) throw new ActionError("CONFLICT", "Nhật trình đã ghi; chỉ bộ phận hành chính được sửa");
     if (row.booking.userId !== ctx.user.id && !isOfficeManager(ctx.user.role)) {
       throw new ActionError("FORBIDDEN", "Chỉ người sử dụng xe hoặc hành chính được ghi nhật trình");
     }
@@ -367,7 +369,11 @@ export const logTrip = authedProcedure
         loggedById: ctx.user.id,
         loggedAt: new Date(),
       })
-      .where(eq(vehicleTrips.id, row.tripId));
+      .where(and(eq(vehicleTrips.id, row.tripId), manager ? undefined : isNull(vehicleTrips.loggedAt)))
+      .returning({ id: vehicleTrips.id })
+      .then((rows) => {
+        if (rows.length === 0) throw new ActionError("CONFLICT", "Nhật trình đã ghi; chỉ bộ phận hành chính được sửa");
+      });
   });
 
 export const saveResource = authedProcedure

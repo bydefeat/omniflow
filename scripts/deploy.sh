@@ -68,6 +68,7 @@ npm ci --no-audit --no-fund
 npm run build
 "$release/scripts/backup.sh"
 npm run db:migrate
+npm run db:guards
 touch "$release/.deployed"
 trap - ERR
 
