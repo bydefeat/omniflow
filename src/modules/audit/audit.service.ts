@@ -27,7 +27,8 @@ export async function recordAudit(
       | "expense_category"
       | "authorization"
       | "bank_account"
-      | "signing_certificate";
+      | "signing_certificate"
+      | "approval_limit";
     targetId?: string | null;
     summary: string;
     changes?: Record<string, unknown>;
@@ -41,8 +42,16 @@ export async function recordAudit(
     targetId: entry.targetId ?? null,
     summary: entry.summary.slice(0, 500),
     changes: entry.changes,
-    ipAddress: await clientIp().catch(() => null),
+    ipAddress: await safeClientIp(),
   });
+}
+
+async function safeClientIp() {
+  try {
+    return await clientIp();
+  } catch {
+    return null;
+  }
 }
 
 export function diff<T extends Record<string, unknown>>(before: T, after: Partial<T>) {

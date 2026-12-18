@@ -8,8 +8,7 @@ import { ActionError, roleProcedure } from "@/shared/libs/action.lib";
 import { db } from "@/shared/libs/db.lib";
 import { PG_ERRORS, pgErrorCode } from "@/shared/libs/db-error.lib";
 
-import { hasPendingRequests } from "./request-types.query";
-import { approvalSteps, requestTypes } from "./request-types.schema";
+import { approvalStepAssignees, approvalSteps, requestTypes } from "./request-types.schema";
 import {
   approvalStepsInput,
   formSchemaInput,
@@ -115,35 +114,27 @@ export const saveApprovalSteps = adminProcedure
   .handler(async ({ input, ctx }) => {
     await db.transaction(async (tx) => {
       const type = await lockType(tx, input.requestTypeId);
-      if (await hasPendingRequests(input.requestTypeId, tx)) {
-        throw new ActionError(
-          "PRECONDITION_FAILED",
-          "Loại đơn đang có đơn chờ duyệt. Hãy đợi các đơn này xử lý xong rồi mới đổi bước duyệt.",
-        );
-      }
       const before = await tx
-        .select({ name: approvalSteps.name, approverType: approvalSteps.approverType, approverRole: approvalSteps.approverRole })
+        .select({ name: approvalSteps.name, mode: approvalSteps.mode, condition: approvalSteps.condition })
         .from(approvalSteps)
         .where(eq(approvalSteps.requestTypeId, input.requestTypeId))
         .orderBy(asc(approvalSteps.stepOrder));
       await tx.delete(approvalSteps).where(eq(approvalSteps.requestTypeId, input.requestTypeId));
-      const steps = input.steps.map((step, index) => ({
-        requestTypeId: input.requestTypeId,
-        stepOrder: index + 1,
-        name: step.name,
-        approverType: step.approverType,
-        approverRole: step.approverRole,
-      }));
-      await tx.insert(approvalSteps).values(steps);
+      for (const [index, { assignees, ...step }] of input.steps.entries()) {
+        const [created] = await tx
+          .insert(approvalSteps)
+          .values({ ...step, requestTypeId: input.requestTypeId, stepOrder: index + 1 })
+          .returning({ id: approvalSteps.id });
+        await tx
+          .insert(approvalStepAssignees)
+          .values(assignees.map((a, sortOrder) => ({ ...a, stepId: created.id, sortOrder })));
+      }
       await recordAudit(tx, ctx.user, {
         action: "APPROVAL_STEPS_SAVED",
         targetType: "request_type",
         targetId: input.requestTypeId,
-        summary: `${type.code}: ${steps.map((s) => s.name).join(" → ")}`,
-        changes: diff(
-          { steps: before },
-          { steps: input.steps.map(({ name, approverType, approverRole }) => ({ name, approverType, approverRole })) },
-        ),
+        summary: `${type.code}: ${input.steps.map((s) => s.name).join(" → ")}`,
+        changes: diff({ steps: before }, { steps: input.steps }),
       });
     });
   });

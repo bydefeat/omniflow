@@ -1,34 +1,25 @@
-import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 
 import { getActiveDelegates } from "@/modules/delegations/delegations.query";
 import { notifications } from "@/modules/notifications/notifications.schema";
-import { requests } from "@/modules/requests/requests.schema";
+import { requestFollowers, requests } from "@/modules/requests/requests.schema";
 import { user } from "@/modules/users/users.schema";
-import { FUNCTIONAL_ROLES } from "@/shared/constants/role.constant";
+import { FUNCTIONAL_ROLES, ROLE_LABELS } from "@/shared/constants/role.constant";
 import { db } from "@/shared/libs/db.lib";
 import { env } from "@/shared/libs/env.lib";
 import { isMailConfigured, queueMail } from "@/shared/libs/mail.lib";
 
-import { approvals } from "./approvals.schema";
+import type { HookTx } from "./approvals.hooks";
+import { approvals, stepInstances } from "./approvals.schema";
+import { computeDueAt } from "./approvals.service";
 
-export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+export type Tx = HookTx;
 type NotificationType = (typeof notifications.$inferInsert)["type"];
 
-export const roleLabel = (role: string) => FUNCTIONAL_ROLES.find((r) => r.value === role)?.label ?? role;
-
-export async function findRoleHolders(tx: Tx, role: string, excludeId: string) {
-  const rows = await tx
-    .select({ id: user.id })
-    .from(user)
-    .where(
-      and(
-        sql`(',' || coalesce(${user.role}, '') || ',') like ${`%,${role},%`}`,
-        sql`${user.banned} is not true`,
-        ne(user.id, excludeId),
-      ),
-    );
-  return rows.map((r) => r.id);
-}
+export const roleLabel = (role: string) =>
+  role === "department_head"
+    ? "Trưởng phòng"
+    : (FUNCTIONAL_ROLES.find((r) => r.value === role)?.label ?? ROLE_LABELS[role as keyof typeof ROLE_LABELS] ?? role);
 
 export type Outbox = { userIds: string[]; title: string; href: string }[];
 
@@ -40,8 +31,14 @@ export async function notify(
 ) {
   const unique = [...new Set(userIds)];
   if (unique.length === 0) return;
-  await tx.insert(notifications).values(unique.map((userId) => ({ userId, ...payload })));
-  outbox.push({ userIds: unique, title: payload.title, href: payload.href });
+  const active = await tx
+    .select({ id: user.id })
+    .from(user)
+    .where(and(inArray(user.id, unique), sql`${user.banned} is not true`));
+  if (active.length === 0) return;
+  const title = payload.title.slice(0, 200);
+  await tx.insert(notifications).values(active.map((r) => ({ userId: r.id, ...payload, title })));
+  outbox.push({ userIds: active.map((r) => r.id), title, href: payload.href });
 }
 
 export async function queueNotificationMails(tx: Tx, outbox: Outbox) {
@@ -64,12 +61,37 @@ export async function queueNotificationMails(tx: Tx, outbox: Outbox) {
   );
 }
 
-export async function withDelegates(userIds: string[], requesterId: string) {
-  const delegates = await getActiveDelegates(userIds);
+export async function withDelegates(tx: Tx, userIds: string[], requesterId: string) {
+  const delegates = await getActiveDelegates(userIds, tx);
   return [...userIds, ...delegates.map((d) => d.delegateId)].filter((id) => id !== requesterId);
 }
 
-const REMINDER_BATCH = 50;
+export async function followersOf(tx: Tx, requestId: string) {
+  const rows = await tx
+    .select({ userId: requestFollowers.userId })
+    .from(requestFollowers)
+    .where(eq(requestFollowers.requestId, requestId));
+  return rows.map((r) => r.userId);
+}
+
+export async function notifyProgress(
+  tx: Tx,
+  outbox: Outbox,
+  request: { id: string; requesterId: string },
+  title: string,
+  type: NotificationType = "REQUEST_PROGRESS",
+) {
+  const followers = await followersOf(tx, request.id);
+  await notify(tx, outbox, [request.requesterId], { type, title, href: `/workspace/requests/${request.id}` });
+  await notify(
+    tx,
+    outbox,
+    followers.filter((id) => id !== request.requesterId),
+    { type, title, href: `/workspace/approvals/${request.id}` },
+  );
+}
+
+const BATCH = 50;
 
 export async function sendOverdueReminders() {
   let reminded = 0;
@@ -79,7 +101,6 @@ export async function sendOverdueReminders() {
         .select({
           id: approvals.id,
           approverId: approvals.approverId,
-          approverRole: approvals.approverRole,
           stepName: approvals.stepName,
           requestId: requests.id,
           requesterId: requests.requesterId,
@@ -91,24 +112,22 @@ export async function sendOverdueReminders() {
         .where(
           and(
             eq(approvals.result, "WAITING"),
-            eq(requests.status, "PENDING"),
+            eq(requests.status, "IN_REVIEW"),
             isNull(approvals.remindedAt),
             sql`${approvals.dueAt} < now()`,
           ),
         )
         .orderBy(asc(approvals.dueAt))
-        .limit(REMINDER_BATCH)
+        .limit(BATCH)
         .for("update", { of: approvals, skipLocked: true });
       if (rows.length === 0) return 0;
 
       const outbox: Outbox = [];
       for (const row of rows) {
-        const assignees = row.approverId
-          ? [row.approverId]
-          : await findRoleHolders(tx, row.approverRole!, row.requesterId);
-        await notify(tx, outbox, await withDelegates(assignees, row.requesterId), {
+        if (!row.approverId) continue;
+        await notify(tx, outbox, await withDelegates(tx, [row.approverId], row.requesterId), {
           type: "APPROVAL_OVERDUE",
-          title: `${row.code} đã quá hạn xử lý ở bước ${row.stepName}: ${row.title}`.slice(0, 200),
+          title: `${row.code} đã quá hạn xử lý ở bước ${row.stepName}: ${row.title}`,
           href: `/workspace/approvals/${row.requestId}`,
         });
       }
@@ -120,6 +139,116 @@ export async function sendOverdueReminders() {
       return rows.length;
     });
     reminded += batch;
-    if (batch < REMINDER_BATCH) return reminded;
+    if (batch < BATCH) return reminded;
   }
+}
+
+const overdueForEscalation = sql`(${stepInstances.config} ->> 'escalateAfterHours') is not null
+  and ${approvals.createdAt} + make_interval(hours => (${stepInstances.config} ->> 'escalateAfterHours')::int) < now()`;
+
+export async function escalateOverdueApprovals() {
+  return db.transaction(async (tx) => {
+    const candidates = await tx
+      .selectDistinct({ requestId: approvals.requestId })
+      .from(approvals)
+      .innerJoin(stepInstances, eq(stepInstances.id, approvals.stepInstanceId))
+      .innerJoin(requests, eq(requests.id, approvals.requestId))
+      .where(
+        and(
+          eq(approvals.result, "WAITING"),
+          eq(stepInstances.status, "ACTIVE"),
+          eq(requests.status, "IN_REVIEW"),
+          overdueForEscalation,
+        ),
+      );
+    if (candidates.length === 0) return 0;
+    const locked = await tx
+      .select({
+        id: requests.id,
+        code: requests.code,
+        title: requests.title,
+        requesterId: requests.requesterId,
+        snapshot: requests.snapshot,
+      })
+      .from(requests)
+      .where(and(inArray(requests.id, candidates.map((c) => c.requestId)), eq(requests.status, "IN_REVIEW")))
+      .for("update", { skipLocked: true });
+
+    const outbox: Outbox = [];
+    let count = 0;
+    for (const request of locked) {
+      const rows = await tx
+        .select({
+          id: approvals.id,
+          stepInstanceId: approvals.stepInstanceId,
+          round: approvals.round,
+          stepOrder: approvals.stepOrder,
+          stepName: approvals.stepName,
+          approverId: approvals.approverId,
+          required: approvals.required,
+          managerId: user.managerId,
+          approverName: user.name,
+          slaHours: sql<number | null>`(${stepInstances.config} ->> 'slaHours')::int`,
+        })
+        .from(approvals)
+        .innerJoin(stepInstances, eq(stepInstances.id, approvals.stepInstanceId))
+        .innerJoin(user, eq(user.id, approvals.approverId))
+        .where(
+          and(
+            eq(approvals.requestId, request.id),
+            eq(approvals.result, "WAITING"),
+            eq(stepInstances.status, "ACTIVE"),
+            overdueForEscalation,
+          ),
+        )
+        .for("update", { of: approvals });
+      for (const row of rows) {
+        if (!row.managerId || row.managerId === request.requesterId || !row.stepInstanceId) continue;
+        const [manager] = await tx
+          .select({ id: user.id, name: user.name, banned: user.banned })
+          .from(user)
+          .where(eq(user.id, row.managerId));
+        if (!manager || manager.banned) continue;
+        const [already] = await tx
+          .select({ id: approvals.id })
+          .from(approvals)
+          .where(
+            and(
+              eq(approvals.stepInstanceId, row.stepInstanceId),
+              eq(approvals.approverId, manager.id),
+              eq(approvals.result, "WAITING"),
+            ),
+          );
+        const now = new Date();
+        await tx.update(approvals).set({ result: "ESCALATED", decidedAt: now }).where(eq(approvals.id, row.id));
+        if (!already) {
+          await tx.insert(approvals).values({
+            requestId: request.id,
+            stepInstanceId: row.stepInstanceId,
+            round: row.round,
+            stepOrder: row.stepOrder,
+            stepName: row.stepName,
+            approverId: manager.id,
+            required: row.required,
+            escalatedFromId: row.id,
+            dueAt: computeDueAt(now, row.slaHours ?? request.snapshot?.slaHours ?? 24),
+          });
+        }
+        await notify(tx, outbox, await withDelegates(tx, [manager.id], request.requesterId), {
+          type: "APPROVAL_ESCALATED",
+          title: `${request.code} quá hạn ở bước ${row.stepName} của ${row.approverName}, chuyển lên bạn duyệt: ${request.title}`,
+          href: `/workspace/approvals/${request.id}`,
+        });
+        await notify(tx, outbox, [row.approverId!], {
+          type: "APPROVAL_ESCALATED",
+          title: `${request.code} quá hạn ở bước ${row.stepName}, đã chuyển lên ${manager.name}`,
+          href: `/workspace/approvals/${request.id}`,
+        });
+        await notifyProgress(tx, outbox, request, `${request.code} quá hạn ở bước ${row.stepName}, đã leo thang lên ${manager.name}`);
+        count++;
+      }
+    }
+    await queueNotificationMails(tx, outbox);
+    return count;
+  });
 }

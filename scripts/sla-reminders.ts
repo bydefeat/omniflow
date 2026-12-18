@@ -1,10 +1,11 @@
-import { sendOverdueReminders } from "@/modules/approvals/approvals.notify";
+import { escalateOverdueApprovals, sendOverdueReminders } from "@/modules/approvals/approvals.notify";
 import { flushMailOutbox, isMailConfigured } from "@/shared/libs/mail.lib";
 
 async function main() {
+  const escalated = await escalateOverdueApprovals();
   const reminded = await sendOverdueReminders();
   if (isMailConfigured) await flushMailOutbox();
-  console.info(`Đã nhắc ${reminded} lượt duyệt quá hạn`);
+  console.info(`Đã leo thang ${escalated} lượt, nhắc ${reminded} lượt duyệt quá hạn`);
   process.exit(0);
 }
 

@@ -1,9 +1,17 @@
 import { eq } from "drizzle-orm";
 
-import type { FormField } from "@/modules/request-types/request-types.validation";
+import type { ApprovalStepConfig, AssigneeKind, FormField, Urgency } from "@/modules/request-types/request-types.validation";
 import { ensureFinanceGuards } from "@/modules/finance/finance.guards";
 import { seedFinance } from "@/modules/finance/finance.seed";
-import { approvalSteps, departments, requestTypes, user } from "@/modules/schema";
+import {
+  approvalLimits,
+  approvalStepAssignees,
+  approvalSteps,
+  delegations,
+  departments,
+  requestTypes,
+  user,
+} from "@/modules/schema";
 import { ROLES } from "@/shared/constants/role.constant";
 import { auth } from "@/shared/libs/auth.lib";
 import { db } from "@/shared/libs/db.lib";
@@ -44,7 +52,10 @@ async function ensureUser(input: {
   return result.user.id;
 }
 
-type StepSeed = { name: string; approverType: "MANAGER" | "ROLE"; approverRole?: string };
+type StepSeed = Partial<Omit<ApprovalStepConfig, "name" | "assignees">> & {
+  name: string;
+  assignees: { kind: AssigneeKind; role?: string; userId?: string; required?: boolean }[];
+};
 
 async function ensureRequestType(input: {
   code: string;
@@ -52,6 +63,9 @@ async function ensureRequestType(input: {
   description: string;
   slaHours: number;
   hasLineItems: boolean;
+  defaultUrgency?: Urgency;
+  allowOverBudget?: boolean;
+  requiresRequesterSignature?: boolean;
   formSchema: FormField[];
   steps: StepSeed[];
 }) {
@@ -60,17 +74,31 @@ async function ensureRequestType(input: {
   const { steps, ...values } = input;
   await db.transaction(async (tx) => {
     const [created] = await tx.insert(requestTypes).values(values).returning();
-    await tx.insert(approvalSteps).values(
-      steps.map((step, index) => ({
-        requestTypeId: created.id,
-        stepOrder: index + 1,
-        name: step.name,
-        approverType: step.approverType,
-        approverRole: step.approverRole ?? null,
-      })),
-    );
+    for (const [index, { assignees, ...step }] of steps.entries()) {
+      const [saved] = await tx
+        .insert(approvalSteps)
+        .values({ mode: "ONE", ...step, requestTypeId: created.id, stepOrder: index + 1 })
+        .returning({ id: approvalSteps.id });
+      await tx.insert(approvalStepAssignees).values(
+        assignees.map((a, sortOrder) => ({
+          stepId: saved.id,
+          sortOrder,
+          kind: a.kind,
+          role: a.role ?? null,
+          userId: a.userId ?? null,
+          required: a.required ?? false,
+        })),
+      );
+    }
   });
   console.info(`  + loại đơn ${input.code}`);
+}
+
+async function ensureLimit(values: { role?: string; userId?: string; maxAmount: string | null }) {
+  const existing = values.role
+    ? await db.select().from(approvalLimits).where(eq(approvalLimits.role, values.role))
+    : await db.select().from(approvalLimits).where(eq(approvalLimits.userId, values.userId!));
+  if (existing.length === 0) await db.insert(approvalLimits).values(values);
 }
 
 async function seedAdmin(departmentId: string) {
@@ -138,6 +166,72 @@ async function seedDemo(boardId: string) {
     managerId: itLead,
     roles: [],
   });
+  const itDeputy = await ensureUser({
+    email: "phophong.it@omniflow.local",
+    password,
+    name: "Đặng Thu Trang",
+    employeeCode: "NV0006",
+    departmentId: itId,
+    managerId: itLead,
+    roles: [ROLES.APPROVER],
+  });
+  await ensureUser({
+    email: "ketoan2@omniflow.local",
+    password,
+    name: "Bùi Văn Khánh",
+    employeeCode: "NV0007",
+    departmentId: accountingId,
+    managerId: cfo,
+    roles: ["accountant"],
+  });
+  await ensureUser({
+    email: "nhanvien2.it@omniflow.local",
+    password,
+    name: "Hồ Minh Tú",
+    employeeCode: "NV0008",
+    departmentId: itId,
+    managerId: itLead,
+    roles: [],
+  });
+  await ensureUser({
+    email: "nhanvien.moi@omniflow.local",
+    password,
+    name: "Lý Gia Bảo",
+    employeeCode: "NV0009",
+    departmentId: itId,
+    managerId: null,
+    roles: [],
+  });
+  const locked = await ensureUser({
+    email: "nhanvien.khoa@omniflow.local",
+    password,
+    name: "Trịnh Văn Khoa",
+    employeeCode: "NV0010",
+    departmentId: itId,
+    managerId: itLead,
+    roles: [],
+  });
+  await db.update(user).set({ banned: true, banReason: "Đã nghỉ việc" }).where(eq(user.id, locked));
+
+  await db.update(departments).set({ headId: itLead }).where(eq(departments.id, itId));
+  await db.update(departments).set({ headId: cfo }).where(eq(departments.id, accountingId));
+  await db.update(departments).set({ headId: ceo }).where(eq(departments.id, boardId));
+
+  const [delegation] = await db.select({ id: delegations.id }).from(delegations).where(eq(delegations.delegatorId, itLead));
+  if (!delegation) {
+    const now = Date.now();
+    await db.insert(delegations).values({
+      delegatorId: itLead,
+      delegateId: itDeputy,
+      startsAt: new Date(now - 60 * 60 * 1000),
+      endsAt: new Date(now + 7 * 24 * 60 * 60 * 1000),
+      reason: "Đi công tác",
+    });
+  }
+
+  await ensureLimit({ role: "department_head", maxAmount: "20000000" });
+  await ensureLimit({ role: "cfo", maxAmount: "200000000" });
+  await ensureLimit({ role: "ceo", maxAmount: null });
 
   await ensureRequestType({
     code: "LEAVE",
@@ -145,6 +239,7 @@ async function seedDemo(boardId: string) {
     description: "Gửi trước ít nhất 3 ngày làm việc, trừ trường hợp nghỉ ốm.",
     slaHours: 24,
     hasLineItems: false,
+    requiresRequesterSignature: true,
     formSchema: [
       {
         key: "leaveKind",
@@ -156,7 +251,7 @@ async function seedDemo(boardId: string) {
       { key: "leaveDates", label: "Thời gian nghỉ", type: "dateRange", required: true },
       { key: "handover", label: "Người nhận bàn giao", type: "text", required: false },
     ],
-    steps: [{ name: "Quản lý trực tiếp duyệt", approverType: "MANAGER" }],
+    steps: [{ name: "Quản lý trực tiếp duyệt", assignees: [{ kind: "MANAGER" }], escalateAfterHours: 24 }],
   });
   await ensureRequestType({
     code: "EXPENSE",
@@ -169,24 +264,81 @@ async function seedDemo(boardId: string) {
       { key: "tripDates", label: "Thời gian công tác", type: "dateRange", required: true },
     ],
     steps: [
-      { name: "Quản lý trực tiếp duyệt", approverType: "MANAGER" },
-      { name: "Kế toán kiểm tra chứng từ", approverType: "ROLE", approverRole: "accountant" },
-      { name: "Giám đốc tài chính duyệt", approverType: "ROLE", approverRole: "cfo" },
+      { name: "Quản lý trực tiếp duyệt", assignees: [{ kind: "MANAGER" }] },
+      { name: "Kế toán kiểm tra chứng từ", mode: "ANY", assignees: [{ kind: "ROLE", role: "accountant" }] },
+      { name: "Giám đốc tài chính duyệt", mode: "ANY", assignees: [{ kind: "ROLE", role: "cfo" }] },
     ],
   });
   await ensureRequestType({
     code: "ASSET_BUY",
     name: "Mua sắm thiết bị IT",
-    description: "Đính kèm ít nhất một báo giá.",
+    description: "Đính kèm ít nhất một báo giá. Trên 50 triệu cần Tổng giám đốc duyệt.",
     slaHours: 48,
     hasLineItems: true,
+    allowOverBudget: true,
     formSchema: [
       { key: "neededBy", label: "Cần trước ngày", type: "date", required: true },
       { key: "supplier", label: "Nhà cung cấp đề xuất", type: "text", required: false },
     ],
     steps: [
-      { name: "Quản lý trực tiếp duyệt", approverType: "MANAGER" },
-      { name: "Tổng giám đốc duyệt", approverType: "ROLE", approverRole: "ceo" },
+      { name: "Trưởng phòng duyệt", assignees: [{ kind: "DEPARTMENT_HEAD" }], escalateAfterHours: 24 },
+      { name: "Kế toán kiểm tra", mode: "ANY", assignees: [{ kind: "ROLE", role: "accountant" }] },
+      { name: "Giám đốc tài chính duyệt", mode: "ANY", assignees: [{ kind: "ROLE", role: "cfo" }] },
+      {
+        name: "Tổng giám đốc duyệt",
+        mode: "ANY",
+        assignees: [{ kind: "ROLE", role: "ceo" }],
+        condition: { field: "totalAmount", op: ">", value: "50000000" },
+        requiresSignature: true,
+        signerTitle: "Tổng giám đốc",
+      },
+    ],
+  });
+  await ensureRequestType({
+    code: "PAYMENT",
+    name: "Đề nghị thanh toán",
+    description: "Đề nghị thanh toán cho nhà cung cấp kèm hóa đơn, hợp đồng.",
+    slaHours: 48,
+    hasLineItems: true,
+    requiresRequesterSignature: true,
+    formSchema: [
+      { key: "payee", label: "Đơn vị thụ hưởng", type: "text", required: true },
+      { key: "bankAccount", label: "Số tài khoản", type: "text", required: false },
+    ],
+    steps: [
+      { name: "Trưởng phòng xác nhận", assignees: [{ kind: "DEPARTMENT_HEAD" }] },
+      {
+        name: "Kế toán kiểm tra chứng từ",
+        mode: "ANY",
+        assignees: [{ kind: "ROLE", role: "accountant" }],
+        resumeFrom: "RETURNING_STEP",
+        requiresSignature: true,
+        signerTitle: "Kế toán",
+      },
+    ],
+  });
+  await ensureRequestType({
+    code: "RECRUIT",
+    name: "Tờ trình tuyển dụng",
+    description: "Hội đồng 3 người, cần ít nhất 2 phiếu đồng ý.",
+    slaHours: 72,
+    hasLineItems: false,
+    formSchema: [
+      { key: "position", label: "Vị trí", type: "text", required: true },
+      { key: "headcount", label: "Số lượng", type: "number", required: true },
+    ],
+    steps: [
+      { name: "Quản lý trực tiếp duyệt", assignees: [{ kind: "MANAGER" }] },
+      {
+        name: "Hội đồng tuyển dụng biểu quyết",
+        mode: "QUORUM",
+        quorum: 2,
+        assignees: [
+          { kind: "USER", userId: itLead },
+          { kind: "ROLE", role: "cfo" },
+          { kind: "ROLE", role: "ceo" },
+        ],
+      },
     ],
   });
 

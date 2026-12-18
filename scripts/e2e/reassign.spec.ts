@@ -35,12 +35,13 @@ test("admin giao lại lượt duyệt bị treo khi người giữ vai trò duy
     });
     expect(ownError?.code).toBe("UNPROCESSABLE_CONTENT");
 
+    const card = adminPage.locator(".ant-card").filter({ hasText: `· ${USERS.accountant.name}` });
     await expect(async () => {
-      await adminPage.getByRole("combobox").last().click();
+      await card.getByRole("combobox").click();
       await expect(adminPage.getByTitle(`${USERS.itLead.name} (NV0003)`)).toBeVisible({ timeout: 2_000 });
     }).toPass({ timeout: 20_000 });
     await adminPage.getByTitle(`${USERS.itLead.name} (NV0003)`).click();
-    await adminPage.getByRole("button", { name: "Giao lại" }).click();
+    await card.getByRole("button", { name: "Giao lại" }).click();
     await expect(adminPage.getByText("Đã giao lại người duyệt")).toBeVisible();
     await expect(adminPage.getByText(/Giao lại bởi Quản trị viên/)).toBeVisible();
     await adminPage.context().close();
@@ -62,7 +63,7 @@ test("admin giao lại lượt duyệt bị treo khi người giữ vai trò duy
   } finally {
     await callAction(admin, "setUserBanned", { userId: accountant.id, banned: false });
     await refreshAuth("accountant");
-    await callAction(employee, "cancelRequest", { requestId });
+    await callAction(employee, "cancelRequest", { requestId, reason: "Dọn dữ liệu kiểm thử" });
   }
 });
 
@@ -78,7 +79,7 @@ test("hủy đơn báo cho người giữ vai trò của bước đang chờ và
     values (gen_random_uuid()::text, ${accountant.id}, ${ceo.id}, now() - interval '1 hour', now() + interval '1 day', 'E2E')
     returning id`;
   try {
-    expect((await callAction(employee, "cancelRequest", { requestId }))[1]).toBeNull();
+    expect((await callAction(employee, "cancelRequest", { requestId, reason: "Dọn dữ liệu kiểm thử" }))[1]).toBeNull();
     const rows = await sql`
       select user_id from notifications where type = 'REQUEST_CANCELLED' and href like ${"%" + requestId}`;
     const notified = rows.map((r) => r.user_id);

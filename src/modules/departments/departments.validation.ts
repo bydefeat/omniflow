@@ -19,6 +19,10 @@ export const departmentInput = z.object({
     .max(15, "Tối đa 15 ký tự")
     .nullish()
     .transform((value) => value || null),
+  headId: z
+    .string()
+    .nullish()
+    .transform((value) => value || null),
 });
 
 export const departmentUpdateInput = departmentInput.extend({

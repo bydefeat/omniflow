@@ -1,11 +1,19 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
-import { canViewRequest, getActionableApproval, getApprovalTimeline } from "@/modules/approvals/approvals.query";
+import {
+  canViewRequest,
+  getActionableApproval,
+  getRequestDiscussion,
+  getRequestFlow,
+  listMyOpenConsultations,
+} from "@/modules/approvals/approvals.query";
 import { ApprovalActions } from "@/modules/approvals/components/approval-actions";
 import { ApprovalTimeline } from "@/modules/approvals/components/approval-timeline";
+import { RequestDiscussion } from "@/modules/approvals/components/request-discussion";
 import { RequestDetail } from "@/modules/requests/components/request-detail";
 import { getRequestDetail } from "@/modules/requests/requests.query";
+import { listUserOptions } from "@/modules/users/users.query";
 import { PageHeader } from "@/shared/components/ui/page-header";
 import { PrintButton } from "@/shared/components/ui/print-button";
 import { requireSession } from "@/shared/libs/session.lib";
@@ -16,35 +24,32 @@ export default async function ApprovalDetailPage({ params }: PageProps<"/workspa
   const { requestId } = await params;
   const { user } = await requireSession();
   if (!(await canViewRequest(requestId, user.id))) notFound();
-  const [request, timeline, actionable] = await Promise.all([
+  const [request, flow, actionable, discussion, consultations, users] = await Promise.all([
     getRequestDetail(requestId),
-    getApprovalTimeline(requestId),
+    getRequestFlow(requestId),
     getActionableApproval(requestId, user.id),
+    getRequestDiscussion(requestId),
+    listMyOpenConsultations(requestId, user.id),
+    listUserOptions({ excludeId: user.id }),
   ]);
-  if (!request || request.status === "DRAFT") notFound();
+  if (!request || !flow || request.status === "DRAFT") notFound();
 
   return (
     <>
-      <PageHeader
-        title={request.code}
-        subtitle={request.typeName}
-        backHref="/workspace/approvals"
-        extra={<PrintButton />}
-      />
+      <PageHeader title={request.code} subtitle={request.typeName} backHref="/workspace/approvals" extra={<PrintButton />} />
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
           <RequestDetail request={request} />
           {actionable && (
             <div data-print-hidden>
-              <ApprovalActions
-              approvalId={actionable.approvalId}
-              stepName={actionable.stepName}
-              onBehalfOfName={actionable.onBehalfOfName}
-              />
+              <ApprovalActions requestId={request.id} actionable={actionable} users={users} />
             </div>
           )}
         </div>
-        <ApprovalTimeline timeline={timeline} />
+        <div className="space-y-6">
+          <ApprovalTimeline flow={flow} />
+          <RequestDiscussion requestId={request.id} discussion={discussion} openConsultations={consultations} />
+        </div>
       </div>
     </>
   );

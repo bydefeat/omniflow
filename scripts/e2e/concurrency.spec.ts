@@ -47,7 +47,7 @@ async function whileSubmitting<T>(requestId: string, action: () => Promise<T>, l
       await waitForBlockedQuery(pid, lock === "request" ? "requests" : "request_types");
       await tx`
         update requests
-        set status = 'PENDING', code = ${`E2E-${Date.now()}`}, submitted_at = now(), snapshot = '{}'::jsonb
+        set status = 'IN_REVIEW', code = ${`E2E-${Date.now()}`}, submitted_at = now(), snapshot = '{}'::jsonb
         where id = ${requestId}`;
       await tx`commit`;
       return await pending;
@@ -57,7 +57,7 @@ async function whileSubmitting<T>(requestId: string, action: () => Promise<T>, l
 }
 
 async function retire(requestId: string) {
-  await sql`update requests set status = 'CANCELLED', completed_at = now() where id = ${requestId} and status = 'PENDING'`;
+  await sql`update requests set status = 'CANCELLED', completed_at = now() where id = ${requestId} and status = 'IN_REVIEW'`;
 }
 
 test("lưu nháp trùng lúc gửi đơn không ghi đè hạng mục của đơn đã gửi", async () => {
@@ -107,7 +107,7 @@ test("xóa tệp trùng lúc gửi đơn không làm mất tệp của đơn đ�
   }
 });
 
-test("sửa bước duyệt trùng lúc gửi đơn bị chặn thay vì đổi quy trình của đơn", async () => {
+test("sửa bước duyệt trùng lúc gửi đơn không làm lệch lộ trình của đơn", async () => {
   const admin = await apiAs("admin");
   const code = `E2E_${Date.now()}`;
   const [created, createError] = await callAction<{ id: string }>(admin, "createRequestType", {
@@ -121,7 +121,7 @@ test("sửa bước duyệt trùng lúc gửi đơn bị chặn thay vì đổi 
   const typeId = created!.id;
   try {
     expect(
-      (await callAction(admin, "saveApprovalSteps", { requestTypeId: typeId, steps: [{ name: "Quản lý", approverType: "MANAGER", approverRole: null }] }))[1],
+      (await callAction(admin, "saveApprovalSteps", { requestTypeId: typeId, steps: [{ name: "Quản lý", mode: "ONE", assignees: [{ kind: "MANAGER" }] }] }))[1],
     ).toBeNull();
     const [employee] = await sql`select id from "user" where email = ${USERS.employee.email}`;
     const [draft] = await sql`
@@ -130,14 +130,14 @@ test("sửa bước duyệt trùng lúc gửi đơn bị chặn thay vì đổi 
 
     const [, error] = await whileSubmitting(
       draft.id,
-      () => callAction(admin, "saveApprovalSteps", { requestTypeId: typeId, steps: [{ name: "CEO", approverType: "ROLE", approverRole: "ceo" }] }),
+      () => callAction(admin, "saveApprovalSteps", { requestTypeId: typeId, steps: [{ name: "CEO", mode: "ANY", assignees: [{ kind: "ROLE", role: "ceo" }] }] }),
       "type",
     );
-    expect(error?.code).toBe("PRECONDITION_FAILED");
+    expect(error).toBeNull();
     const steps = await sql`select name from approval_steps where request_type_id = ${typeId}`;
-    expect(steps.map((s) => s.name)).toEqual(["Quản lý"]);
+    expect(steps.map((s) => s.name)).toEqual(["CEO"]);
   } finally {
-    await sql`update requests set status = 'CANCELLED', completed_at = now() where request_type_id = ${typeId} and status = 'PENDING'`;
+    await sql`update requests set status = 'CANCELLED', completed_at = now() where request_type_id = ${typeId} and status = 'IN_REVIEW'`;
     await callAction(admin, "setRequestTypeActive", { id: typeId, isActive: false });
   }
 });
@@ -151,7 +151,7 @@ test("duyệt và hủy cùng lúc luôn kết thúc gọn, không lỗi server"
     try {
       const results = await Promise.all([
         callAction(itLead, "approveRequest", { approvalId }),
-        callAction(employee, "cancelRequest", { requestId }),
+        callAction(employee, "cancelRequest", { requestId, reason: "Dọn dữ liệu kiểm thử" }),
       ]);
       for (const [, error] of results) {
         if (error) expect(error.code).toBe("CONFLICT");
@@ -159,7 +159,7 @@ test("duyệt và hủy cùng lúc luôn kết thúc gọn, không lỗi server"
       const [request] = await sql`select status from requests where id = ${requestId}`;
       const waiting = await sql`select id from approvals where request_id = ${requestId} and result = 'WAITING'`;
       if (request.status === "CANCELLED") expect(waiting).toHaveLength(0);
-      else expect(request.status).toBe("PENDING");
+      else expect(request.status).toBe("IN_REVIEW");
     } finally {
       await retire(requestId);
     }

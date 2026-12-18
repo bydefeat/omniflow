@@ -4,8 +4,19 @@ export const APPROVAL_RESULT_META = {
   WAITING: { label: "Đang chờ", color: "processing" },
   APPROVED: { label: "Đã duyệt", color: "success" },
   REJECTED: { label: "Từ chối", color: "error" },
-  RETURNED: { label: "Yêu cầu bổ sung", color: "warning" },
+  RETURNED: { label: "Trả lại", color: "warning" },
   CANCELLED: { label: "Đã hủy", color: "default" },
+  ESCALATED: { label: "Đã chuyển cấp trên", color: "purple" },
+} as const;
+
+export const STEP_STATUS_META = {
+  PENDING: { label: "Chưa tới", color: "default" },
+  ACTIVE: { label: "Đang xử lý", color: "processing" },
+  APPROVED: { label: "Đã duyệt", color: "success" },
+  REJECTED: { label: "Từ chối", color: "error" },
+  RETURNED: { label: "Trả lại", color: "warning" },
+  SKIPPED: { label: "Bỏ qua", color: "default" },
+  CANCELLED: { label: "Đã dừng", color: "default" },
 } as const;
 
 export type ApprovalResult = keyof typeof APPROVAL_RESULT_META;

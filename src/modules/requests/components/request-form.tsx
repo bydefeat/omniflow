@@ -1,11 +1,13 @@
 "use client";
 
 import { SaveOutlined, SendOutlined } from "@ant-design/icons";
-import { Alert, App, Button, Card, Empty, Form, Input, Select, Steps } from "antd";
+import { Alert, App, Button, Card, Checkbox, Empty, Form, Input, Modal, Select, Spin } from "antd";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
+import { URGENCY_META } from "@/modules/request-types/request-types.constant";
 import type { ActiveRequestType } from "@/modules/request-types/request-types.query";
+import type { Urgency } from "@/modules/request-types/request-types.validation";
 import { isVatRate } from "@/shared/libs/money.lib";
 
 import { createDraft, updateDraft } from "../requests.action";
@@ -13,13 +15,20 @@ import type { DraftForEdit } from "../requests.query";
 import { AttachmentsPanel } from "./attachments-panel";
 import { DynamicFields, fromFormDataPayload, toFormDataPayload } from "./dynamic-fields";
 import { isBlankLineItem, lineItemProblem, type LineItemValue, LineItemsTable, newLineItem } from "./line-items-table";
+import { type PreviewRouteAction, RoutePreview, type RoutePreviewData } from "./route-preview";
 
-type SubmitAction = (input: { requestId: string }) => Promise<readonly [unknown, { message: string } | null]>;
+type SubmitAction = (input: {
+  requestId: string;
+  password?: string;
+  pledge?: boolean;
+}) => Promise<readonly [unknown, { message: string } | null]>;
 
 type Props = {
   types: ActiveRequestType[];
   draft?: DraftForEdit;
   submitAction: SubmitAction;
+  previewAction: PreviewRouteAction;
+  users: { id: string; name: string; employeeCode: string }[];
   resubmit?: boolean;
 };
 
@@ -27,22 +36,52 @@ type Values = {
   requestTypeId?: string;
   title: string;
   reason: string;
+  urgency?: Urgency;
+  followerIds?: string[];
   formData?: Record<string, unknown>;
   items?: LineItemValue[];
 };
+
+const PLEDGE = "Tôi cam đoan nội dung đề nghị là đúng sự thật và chịu trách nhiệm trước pháp luật.";
 
 function firstFieldError(error: unknown) {
   const fieldErrors = (error as { fieldErrors?: Record<string, string[] | undefined> }).fieldErrors;
   return Object.values(fieldErrors ?? {}).flat().find(Boolean);
 }
 
-export function RequestForm({ types, draft, submitAction, resubmit = false }: Props) {
+export function RequestForm({ types, draft, submitAction, previewAction, users, resubmit = false }: Props) {
   const router = useRouter();
-  const { message, modal } = App.useApp();
+  const { message } = App.useApp();
   const [form] = Form.useForm<Values>();
   const [busy, setBusy] = useState<"draft" | "submit" | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [pledge, setPledge] = useState(false);
+  const [password, setPassword] = useState("");
+  const [preview, setPreview] = useState<{ key: string; data: RoutePreviewData | null; error?: string } | null>(null);
   const typeId = Form.useWatch("requestTypeId", form) ?? draft?.requestTypeId;
+  const watchedForm = Form.useWatch("formData", form);
+  const watchedItems = Form.useWatch("items", form);
+  const watchedUrgency = Form.useWatch("urgency", form);
   const type = types.find((t) => t.id === typeId);
+  const previewKey = JSON.stringify([typeId, watchedForm, watchedItems, watchedUrgency]);
+
+  useEffect(() => {
+    if (!type) return;
+    const timer = setTimeout(async () => {
+      const items = ((watchedItems as LineItemValue[] | undefined) ?? [])
+        .filter((item) => !isBlankLineItem(item) && !lineItemProblem(item))
+        .map((item) => ({ quantity: item.quantity ?? 0, unitPrice: item.unitPrice ?? 0 }));
+      const [data, error] = await previewAction({
+        requestTypeId: type.id,
+        requestId: draft?.id,
+        urgency: watchedUrgency,
+        formData: toFormDataPayload(type.formSchema, watchedForm),
+        items,
+      });
+      setPreview({ key: previewKey, data, error: error?.message });
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [previewKey, type, watchedForm, watchedItems, watchedUrgency, draft?.id, previewAction]);
 
   if (draft && !types.some((t) => t.id === draft.requestTypeId)) {
     return (
@@ -67,6 +106,8 @@ export function RequestForm({ types, draft, submitAction, resubmit = false }: Pr
     requestTypeId: draft.requestTypeId,
     title: draft.title,
     reason: draft.reason,
+    urgency: draft.urgency,
+    followerIds: draft.followerIds,
     formData: type ? fromFormDataPayload(type.formSchema, draft.formData) : {},
     items: draft.items.map((item) => ({
       key: item.id,
@@ -90,6 +131,8 @@ export function RequestForm({ types, draft, submitAction, resubmit = false }: Pr
     const payload = {
       title: values.title,
       reason: values.reason,
+      urgency: values.urgency,
+      followerIds: values.followerIds ?? [],
       formData: toFormDataPayload(type?.formSchema ?? [], values.formData),
       items: items.map((item) => ({
         name: item.name,
@@ -132,19 +175,22 @@ export function RequestForm({ types, draft, submitAction, resubmit = false }: Pr
     if (type?.hasLineItems && items.length === 0) {
       return message.error("Cần ít nhất một hạng mục chi tiết");
     }
-    const confirmed = await modal.confirm({
-      title: "Gửi đơn đi duyệt?",
-      content: "Sau khi gửi, bạn không sửa được nội dung đơn, chỉ có thể hủy khi đơn còn đang chờ duyệt.",
-      okText: resubmit ? "Gửi lại" : "Gửi duyệt",
-      cancelText: "Xem lại",
-    });
-    if (!confirmed) return;
+    setPledge(false);
+    setPassword("");
+    setConfirming(true);
+  }
 
+  async function confirmSubmit() {
+    const signing = Boolean(type?.requiresRequesterSignature);
+    if (signing && (!pledge || !password)) {
+      return message.error("Vui lòng đánh dấu cam đoan và nhập lại mật khẩu để ký xác nhận");
+    }
     setBusy("submit");
     const id = await persist();
     if (!id) return setBusy(null);
-    const [, error] = await submitAction({ requestId: id });
+    const [, error] = await submitAction(signing ? { requestId: id, pledge, password } : { requestId: id });
     setBusy(null);
+    setConfirming(false);
     if (error) {
       message.error(error.message);
       if (!draft) router.replace(`/workspace/requests/${id}/edit`);
@@ -159,11 +205,15 @@ export function RequestForm({ types, draft, submitAction, resubmit = false }: Pr
       form={form}
       layout="vertical"
       requiredMark="optional"
-      initialValues={initialValues ?? { items: [] }}
+      initialValues={initialValues ?? { items: [], followerIds: [] }}
       onValuesChange={(changed) => {
         if ("requestTypeId" in changed) {
           const next = types.find((t) => t.id === changed.requestTypeId);
-          form.setFieldsValue({ formData: {}, items: next?.hasLineItems ? [newLineItem()] : [] });
+          form.setFieldsValue({
+            formData: {},
+            items: next?.hasLineItems ? [newLineItem()] : [],
+            urgency: next?.defaultUrgency ?? "NORMAL",
+          });
         }
       }}
     >
@@ -193,6 +243,21 @@ export function RequestForm({ types, draft, submitAction, resubmit = false }: Pr
               <Input.TextArea rows={4} maxLength={5000} showCount />
             </Form.Item>
             {type && <DynamicFields fields={type.formSchema} />}
+            <div className="grid gap-x-4 md:grid-cols-2">
+              <Form.Item name="urgency" label="Độ khẩn">
+                <Select options={Object.entries(URGENCY_META).map(([value, m]) => ({ value, label: m.label }))} />
+              </Form.Item>
+              <Form.Item name="followerIds" label="Người theo dõi (CC)" extra="Nhận thông báo mỗi khi đơn chuyển bước">
+                <Select
+                  mode="multiple"
+                  allowClear
+                  maxCount={20}
+                  optionFilterProp="label"
+                  placeholder="Chọn người cần biết"
+                  options={users.map((u) => ({ value: u.id, label: `${u.name} (${u.employeeCode})` }))}
+                />
+              </Form.Item>
+            </div>
           </Card>
 
           {type?.hasLineItems && (
@@ -209,18 +274,23 @@ export function RequestForm({ types, draft, submitAction, resubmit = false }: Pr
         </div>
 
         <div className="space-y-6">
-          <Card title="Lộ trình phê duyệt">
-            {type ? (
-              <Steps
-                orientation="vertical"
-                size="small"
-                current={-1}
-                items={type.steps.map((s) => ({ title: s.name, content: `Bước ${s.stepOrder}` }))}
-              />
-            ) : (
+          <Card title="Lộ trình phê duyệt (xem trước)">
+            {!type ? (
               <p className="text-black/45">Chọn loại đơn để xem các cấp duyệt.</p>
+            ) : !preview || preview.key !== previewKey ? (
+              <div className="flex justify-center py-6">
+                <Spin />
+              </div>
+            ) : preview.data ? (
+              <RoutePreview preview={preview.data} hasAmount={type.hasLineItems} />
+            ) : (
+              <Alert type="warning" showIcon title={preview.error ?? "Không xem trước được lộ trình"} />
             )}
-            {type && <p className="!mt-4 text-xs text-black/45">Mỗi bước cần xử lý trong {type.slaHours} giờ.</p>}
+            {type && (
+              <p className="!mt-4 text-xs text-black/45">
+                Lộ trình tính theo nội dung đang soạn; mỗi bước cần xử lý trong {type.slaHours} giờ nếu không cấu hình riêng.
+              </p>
+            )}
           </Card>
 
           <div className="sticky bottom-20 z-10 flex flex-col gap-2 md:bottom-6">
@@ -246,6 +316,36 @@ export function RequestForm({ types, draft, submitAction, resubmit = false }: Pr
           </div>
         </div>
       </div>
+      <Modal
+        open={confirming}
+        title={resubmit ? "Trình lại đơn?" : "Gửi đơn đi duyệt?"}
+        okText={resubmit ? "Trình lại" : "Gửi duyệt"}
+        cancelText="Xem lại"
+        confirmLoading={busy === "submit"}
+        onOk={confirmSubmit}
+        onCancel={() => setConfirming(false)}
+      >
+        <p>
+          Sau khi gửi, nội dung đơn bị khóa. Khi chưa ai duyệt bạn có thể rút đơn về để sửa; bạn có thể hủy đơn kèm lý do.
+        </p>
+        {type?.requiresRequesterSignature && (
+          <div className="space-y-3 rounded-md border border-amber-300 bg-amber-50 p-3">
+            <div className="font-medium">Ký xác nhận của người đề nghị</div>
+            <Checkbox checked={pledge} onChange={(e) => setPledge(e.target.checked)}>
+              {PLEDGE}
+            </Checkbox>
+            <Input.Password
+              value={password}
+              autoComplete="current-password"
+              placeholder="Nhập lại mật khẩu để ký"
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            <div className="text-xs text-black/55">
+              Hệ thống lưu mã băm SHA-256 của toàn bộ nội dung đơn tại thời điểm ký.
+            </div>
+          </div>
+        )}
+      </Modal>
     </Form>
   );
 }

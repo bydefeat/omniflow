@@ -9,6 +9,7 @@ import {
   ReconciliationOutlined,
   WalletOutlined,
   DashboardOutlined,
+  DollarOutlined,
   FileSearchOutlined,
   FileTextOutlined,
   HistoryOutlined,
@@ -208,6 +209,12 @@ export const ADMINISTRATOR_NAV: NavGroup[] = [
         label: "Loại đơn & bước duyệt",
         href: "/administrator/request-types",
         icon: createElement(ProfileOutlined),
+      },
+      {
+        key: "approval-limits",
+        label: "Hạn mức phê duyệt",
+        href: "/administrator/approval-limits",
+        icon: createElement(DollarOutlined),
       },
       {
         key: "admin-finance",

@@ -6,7 +6,7 @@ import { expect, test } from "@playwright/test";
 import { apiAs, callAction, createSubmittedExpense, sql, USERS, waitingApprovalId } from "./helpers";
 
 const root = path.resolve(__dirname, "../..");
-const remind = () => execFileSync("npm", ["run", "--silent", "sla:remind"], { cwd: root, env: process.env, encoding: "utf8" });
+const remind = () => execFileSync("npm", ["run", "--silent", "sla:remind"], { cwd: root, env: process.env, encoding: "utf8", shell: true });
 
 test("lượt duyệt quá hạn SLA được nhắc đúng một lần, giao lại thì nhắc người mới", async () => {
   const employee = await apiAs("employee");
@@ -25,7 +25,7 @@ test("lượt duyệt quá hạn SLA được nhắc đúng một lần, giao l�
     expect(await overdueNotices(lead.id)).toHaveLength(0);
 
     await sql`update approvals set due_at = now() - interval '1 hour' where id = ${approvalId}`;
-    expect(remind()).toMatch(/Đã nhắc [1-9]\d* lượt/);
+    expect(remind()).toMatch(/nhắc [1-9]\d* lượt/);
     expect(await overdueNotices(lead.id)).toHaveLength(1);
     remind();
     expect(await overdueNotices(lead.id)).toHaveLength(1);
@@ -35,6 +35,6 @@ test("lượt duyệt quá hạn SLA được nhắc đúng một lần, giao l�
     remind();
     expect(await overdueNotices(ceo.id)).toHaveLength(1);
   } finally {
-    await callAction(employee, "cancelRequest", { requestId });
+    await callAction(employee, "cancelRequest", { requestId, reason: "Dọn dữ liệu kiểm thử" });
   }
 });

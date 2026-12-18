@@ -63,7 +63,7 @@ test("tạo đơn có hạng mục, lưu nháp, đính kèm, gửi và duyệt �
     await expect(page).toHaveURL(/\/workspace\/requests$/);
     await expect(page.getByText(title)).toBeVisible();
     const [row] = await sql`select status, snapshot from requests where id = ${requestId}`;
-    expect(row.status).toBe("PENDING");
+    expect(row.status).toBe("IN_REVIEW");
     expect(row.snapshot.steps).toHaveLength(3);
   });
 
@@ -97,6 +97,7 @@ test("sửa cấu hình loại đơn không làm thay đổi đơn đang chờ d
     requestTypeId: type.id,
   });
   expect((await callAction(employee, "submitRequest", { requestId: draft!.id }))[1]).toBeNull();
+  const originalSteps = await currentSteps(type.id);
 
   try {
     const [, formError] = await callAction(admin, "saveFormSchema", {
@@ -116,9 +117,9 @@ test("sửa cấu hình loại đơn không làm thay đổi đơn đang chờ d
 
     const [, stepsError] = await callAction(admin, "saveApprovalSteps", {
       requestTypeId: type.id,
-      steps: [{ name: "Chỉ CEO duyệt", approverType: "ROLE", approverRole: "ceo" }],
+      steps: [{ name: "Chỉ CEO duyệt", mode: "ANY", assignees: [{ kind: "ROLE", role: "ceo" }] }],
     });
-    expect(stepsError?.code).toBe("PRECONDITION_FAILED");
+    expect(stepsError).toBeNull();
 
     const approverPage = await pageAs(browser, "itLead");
     await approverPage.goto(`/workspace/approvals/${draft!.id}`);
@@ -134,6 +135,32 @@ test("sửa cấu hình loại đơn không làm thay đổi đơn đang chờ d
     expect(next.step_name).toBe("Kế toán kiểm tra chứng từ");
   } finally {
     await sql`update request_types set form_schema = ${sql.json(type.form_schema)}, has_line_items = ${type.has_line_items}, description = ${type.description} where id = ${type.id}`;
-    await callAction(employee, "cancelRequest", { requestId: draft!.id });
+    expect((await callAction(admin, "saveApprovalSteps", { requestTypeId: type.id, steps: originalSteps }))[1]).toBeNull();
+    await callAction(employee, "cancelRequest", { requestId: draft!.id, reason: "Dọn dữ liệu kiểm thử" });
   }
 });
+
+async function currentSteps(typeId: string) {
+  const steps = await sql`
+    select s.id, s.name, s.mode, s.quorum, s.condition, s.return_target, s.resume_from, s.requires_signature,
+      s.signer_title, s.sla_hours, s.escalate_after_hours
+    from approval_steps s where s.request_type_id = ${typeId} order by s.step_order`;
+  const assignees = await sql`
+    select step_id, kind, role, user_id, required from approval_step_assignees
+    where step_id in ${sql(steps.map((s) => s.id))} order by sort_order`;
+  return steps.map((s) => ({
+    name: s.name,
+    mode: s.mode,
+    quorum: s.quorum,
+    condition: s.condition,
+    returnTarget: s.return_target,
+    resumeFrom: s.resume_from,
+    requiresSignature: s.requires_signature,
+    signerTitle: s.signer_title,
+    slaHours: s.sla_hours,
+    escalateAfterHours: s.escalate_after_hours,
+    assignees: assignees
+      .filter((a) => a.step_id === s.id)
+      .map((a) => ({ kind: a.kind, role: a.role, userId: a.user_id, required: a.required })),
+  }));
+}

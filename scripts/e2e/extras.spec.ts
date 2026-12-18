@@ -57,7 +57,7 @@ test("admin xuất CSV danh sách đơn theo bộ lọc; nhân viên bị chặn
   const requestId = await createSubmittedExpense(employee, title);
   try {
     const admin = await apiAs("admin");
-    const response = await admin.get(`/api/exports/requests?q=${encodeURIComponent(title)}&status=PENDING`);
+    const response = await admin.get(`/api/exports/requests?q=${encodeURIComponent(title)}&status=IN_REVIEW`);
     expect(response.status()).toBe(200);
     expect(response.headers()["content-type"]).toContain("text/csv");
     expect(response.headers()["content-disposition"]).toMatch(/attachment; filename="don-yeu-cau-\d{8}\.csv"/);
@@ -66,7 +66,7 @@ test("admin xuất CSV danh sách đơn theo bộ lọc; nhân viên bị chặn
     expect(lines[0]).toBe("Mã đơn,Tiêu đề,Loại đơn,Mã NV,Người đề xuất,Phòng ban,Trạng thái,Tổng tiền,Ngày gửi,Hoàn tất");
     expect(lines).toHaveLength(2);
     expect(lines[1]).toContain(`"${title.replaceAll('"', '""')}"`);
-    expect(lines[1]).toContain("Chờ duyệt");
+    expect(lines[1]).toContain("Đang duyệt");
 
     expect((await employee.get("/api/exports/requests")).status()).toBe(403);
 
@@ -81,7 +81,7 @@ test("admin xuất CSV danh sách đơn theo bộ lọc; nhân viên bị chặn
     await expect(print).toHaveCount(0);
     await page.context().close();
   } finally {
-    await callAction(employee, "cancelRequest", { requestId });
+    await callAction(employee, "cancelRequest", { requestId, reason: "Dọn dữ liệu kiểm thử" });
   }
 });
 

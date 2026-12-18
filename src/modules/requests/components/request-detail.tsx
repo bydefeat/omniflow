@@ -1,13 +1,15 @@
 "use client";
 
-import { Card, Collapse, Descriptions, Table } from "antd";
+import { Card, Collapse, Descriptions, Table, Tag } from "antd";
+import Link from "next/link";
 
+import { URGENCY_META } from "@/modules/request-types/request-types.constant";
 import { formatDateTime, formatNumber } from "@/shared/libs/format.lib";
 import { formatVnd } from "@/shared/libs/money.lib";
 
 import type { RequestDetail as RequestDetailData } from "../requests.query";
 import type { RevisionItem } from "../requests.schema";
-import { formatFieldValue } from "../requests.service";
+import { diffRevisions, formatFieldValue } from "../requests.service";
 import { AttachmentsPanel } from "./attachments-panel";
 import { RequestStatusTag } from "./request-status-tag";
 
@@ -80,6 +82,10 @@ function ItemsTable({ items, totalAmount }: { items: ItemRow[]; totalAmount: str
 }
 
 export function RequestDetail({ request }: { request: RequestDetailData }) {
+  const history = request.revisions.flatMap((revision) => {
+    const previous = request.revisions.find((r) => r.revision === revision.revision - 1);
+    return previous ? [{ revision, changes: diffRevisions(previous, revision, request.formSchema) }] : [];
+  });
   return (
     <div className="space-y-6">
       <Card>
@@ -97,6 +103,16 @@ export function RequestDetail({ request }: { request: RequestDetailData }) {
           {request.hasLineItems && (
             <Descriptions.Item label="Tổng tiền">
               <span className="font-semibold">{formatVnd(request.totalAmount)}</span>
+            </Descriptions.Item>
+          )}
+          <Descriptions.Item label="Độ khẩn">
+            <Tag color={URGENCY_META[request.urgency].color}>{URGENCY_META[request.urgency].label}</Tag>
+          </Descriptions.Item>
+          {request.round > 1 && <Descriptions.Item label="Vòng xử lý">Vòng {request.round}</Descriptions.Item>}
+          {request.cancelReason && <Descriptions.Item label="Lý do hủy">{request.cancelReason}</Descriptions.Item>}
+          {request.clonedFromId && (
+            <Descriptions.Item label="Nhân bản từ">
+              <Link href={`/workspace/requests/${request.clonedFromId}`}>Đơn gốc</Link>
             </Descriptions.Item>
           )}
           {request.completedAt && (
@@ -128,29 +144,30 @@ export function RequestDetail({ request }: { request: RequestDetailData }) {
         <AttachmentsPanel attachments={request.attachments} />
       </Card>
 
-      {request.revisions.length > 0 && (
-        <Card title="Các phiên bản trước khi bổ sung">
+      {history.length > 0 && (
+        <Card title="Lịch sử chỉnh sửa">
           <Collapse
-            items={request.revisions.map((revision) => ({
+            items={history.map(({ revision, changes }) => ({
               key: revision.id,
-              label: `Lần gửi ${revision.revision} · trả về lúc ${formatDateTime(revision.createdAt)}`,
+              label: `Vòng ${revision.revision} · gửi lại lúc ${formatDateTime(revision.createdAt)} · ${changes.length} thay đổi`,
               children: (
-                <div className="space-y-4">
-                  <div>
-                    <div className="font-medium">{revision.title}</div>
-                    <p className="!mb-0 whitespace-pre-line">{revision.reason}</p>
-                  </div>
-                  {request.formSchema.length > 0 && (
-                    <Descriptions column={{ xs: 1, sm: 2 }} size="small" bordered>
-                      {request.formSchema.map((field) => (
-                        <Descriptions.Item key={field.key} label={field.label}>
-                          {formatFieldValue(field, revision.formData[field.key])}
-                        </Descriptions.Item>
-                      ))}
-                    </Descriptions>
+                <div className="space-y-3">
+                  {revision.returnReason && (
+                    <div className="text-sm text-black/60">Lý do trả lại trước đó: {revision.returnReason}</div>
                   )}
-                  {request.hasLineItems && <ItemsTable items={revision.items} totalAmount={revision.totalAmount} />}
-                  <AttachmentsPanel attachments={revision.attachments} />
+                  <Table
+                    size="small"
+                    pagination={false}
+                    rowKey={(c) => `${c.section}-${c.label}`}
+                    dataSource={changes}
+                    locale={{ emptyText: "Không có thay đổi nội dung" }}
+                    columns={[
+                      { title: "Phần", dataIndex: "section", width: 120 },
+                      { title: "Mục", dataIndex: "label" },
+                      { title: "Trước", dataIndex: "before", render: (v: string) => <span className="text-black/45 line-through">{v}</span> },
+                      { title: "Sau", dataIndex: "after", render: (v: string) => <span className="font-medium">{v}</span> },
+                    ]}
+                  />
                 </div>
               ),
             }))}

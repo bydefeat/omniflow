@@ -2,7 +2,7 @@ import { asc, eq, inArray, sql } from "drizzle-orm";
 
 import { db } from "@/shared/libs/db.lib";
 
-import { approvalSteps, requestTypes } from "./request-types.schema";
+import { approvalStepAssignees, approvalSteps, requestTypes } from "./request-types.schema";
 
 export async function listRequestTypes() {
   return db
@@ -15,7 +15,7 @@ export async function listRequestTypes() {
       hasLineItems: requestTypes.hasLineItems,
       isActive: requestTypes.isActive,
       fieldCount: sql<number>`jsonb_array_length(${requestTypes.formSchema})`.mapWith(Number),
-      stepCount: sql<number>`(select count(*) from approval_steps s where s.request_type_id = ${requestTypes.id})`.mapWith(
+      stepCount: sql<number>`(select count(*) from approval_steps s where s.request_type_id = request_types.id)`.mapWith(
         Number,
       ),
     })
@@ -33,7 +33,22 @@ export async function getRequestType(id: string) {
     .from(approvalSteps)
     .where(eq(approvalSteps.requestTypeId, id))
     .orderBy(asc(approvalSteps.stepOrder));
-  return { ...type, steps };
+  const assignees = steps.length
+    ? await db
+        .select()
+        .from(approvalStepAssignees)
+        .where(inArray(approvalStepAssignees.stepId, steps.map((s) => s.id)))
+        .orderBy(asc(approvalStepAssignees.sortOrder))
+    : [];
+  return {
+    ...type,
+    steps: steps.map((s) => ({
+      ...s,
+      assignees: assignees
+        .filter((a) => a.stepId === s.id)
+        .map((a) => ({ kind: a.kind, role: a.role, userId: a.userId, required: a.required })),
+    })),
+  };
 }
 
 export type RequestTypeDetail = NonNullable<Awaited<ReturnType<typeof getRequestType>>>;
@@ -56,6 +71,8 @@ export async function listActiveRequestTypes() {
       slaHours: requestTypes.slaHours,
       hasLineItems: requestTypes.hasLineItems,
       formSchema: requestTypes.formSchema,
+      defaultUrgency: requestTypes.defaultUrgency,
+      requiresRequesterSignature: requestTypes.requiresRequesterSignature,
     })
     .from(requestTypes)
     .where(eq(requestTypes.isActive, true))
@@ -86,10 +103,3 @@ export async function listActiveRequestTypes() {
 }
 
 export type ActiveRequestType = Awaited<ReturnType<typeof listActiveRequestTypes>>[number];
-
-export async function hasPendingRequests(requestTypeId: string, executor: Pick<typeof db, "execute"> = db) {
-  const [row] = await executor.execute<{ pending: boolean }>(
-    sql`select exists(select 1 from requests where request_type_id = ${requestTypeId} and status = 'PENDING') as pending`,
-  );
-  return Boolean(row?.pending);
-}

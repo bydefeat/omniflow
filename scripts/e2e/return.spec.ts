@@ -5,9 +5,11 @@ import {
   callAction,
   clickUntilVisible,
   createSubmittedExpense,
+  expenseDraft,
   openDialog,
   pageAs,
   putStoredObject,
+  requestTypeId,
   sql,
   storedObjectExists,
   USERS,
@@ -16,25 +18,25 @@ import {
 
 const pdf = Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n");
 
-test("người duyệt yêu cầu bổ sung, người làm đơn bổ sung rồi gửi lại, đơn được duyệt lại từ bước đầu", async ({ browser }) => {
+test("người duyệt trả lại, người làm đơn bổ sung rồi trình lại, đơn tiếp tục tại bước đã trả lại", async ({ browser }) => {
   const employee = await apiAs("employee");
   const requestId = await createSubmittedExpense(employee, `Cần bổ sung ${Date.now()}`);
   expect((await callAction(await apiAs("itLead"), "approveRequest", { approvalId: await waitingApprovalId(requestId) }))[1]).toBeNull();
 
   try {
-    await test.step("kế toán yêu cầu bổ sung", async () => {
+    await test.step("kế toán trả lại đơn", async () => {
       const page = await pageAs(browser, "accountant");
       await page.goto(`/workspace/approvals/${requestId}`);
-      await openDialog(page.getByRole("button", { name: "Yêu cầu bổ sung" }), page.getByRole("dialog"));
-      await page.getByRole("button", { name: "Gửi yêu cầu" }).click();
-      await expect(page.getByText("Vui lòng nêu nội dung cần bổ sung")).toBeVisible();
-      await page.getByLabel("Nội dung cần bổ sung").fill("Thiếu hóa đơn VAT cho vé máy bay");
-      await page.getByRole("button", { name: "Gửi yêu cầu" }).click();
+      await openDialog(page.getByRole("button", { name: "Trả lại" }), page.getByRole("dialog"));
+      await page.getByRole("dialog").getByRole("button", { name: "Trả lại" }).click();
+      await expect(page.getByText("Vui lòng nêu lý do trả lại")).toBeVisible();
+      await page.getByLabel("Lý do trả lại / nội dung cần bổ sung").fill("Thiếu hóa đơn VAT cho vé máy bay");
+      await page.getByRole("dialog").getByRole("button", { name: "Trả lại" }).click();
       await expect(page).toHaveURL(/\/workspace\/approvals$/);
       await page.context().close();
 
       const [request] = await sql`select status from requests where id = ${requestId}`;
-      expect(request.status).toBe("NEEDS_INFO");
+      expect(request.status).toBe("RETURNED");
       const [employeeRow] = await sql`select id from "user" where email = ${USERS.employee.email}`;
       const notices = await sql`
         select title from notifications where user_id = ${employeeRow.id} and type = 'REQUEST_RETURNED' and href like ${"%" + requestId}`;
@@ -46,37 +48,35 @@ test("người duyệt yêu cầu bổ sung, người làm đơn bổ sung rồi
       await page.goto(`/workspace/requests/${requestId}`);
       await expect(page.getByText("Thiếu hóa đơn VAT cho vé máy bay").first()).toBeVisible();
       await expect(async () => {
-        await page.getByRole("link", { name: "Bổ sung & gửi lại" }).click();
+        await page.getByRole("link", { name: "Sửa & trình lại" }).click();
         await expect(page).toHaveURL(new RegExp(`/workspace/requests/${requestId}/edit$`), { timeout: 3_000 });
       }).toPass({ timeout: 20_000 });
-      await expect(page.getByText("Cần bổ sung ở bước").filter({ visible: true })).toBeVisible();
+      await expect(page.getByText("Đơn bị trả lại ở bước").filter({ visible: true })).toBeVisible();
 
       await page.getByLabel("Lý do / giải trình").fill("Gặp khách hàng tại Đà Nẵng, đã bổ sung hóa đơn VAT");
-      await page.locator('input[type="file"]').setInputFiles({ name: "hoa_don_vat.pdf", mimeType: "application/pdf", buffer: pdf });
+      await page.locator('input[name="file"]').setInputFiles({ name: "hoa_don_vat.pdf", mimeType: "application/pdf", buffer: pdf });
       await expect(page.getByText("hoa_don_vat.pdf")).toBeVisible();
       await clickUntilVisible(page.getByRole("button", { name: "Gửi lại" }), page.getByRole("dialog"));
-      await page.getByRole("dialog").getByRole("button", { name: "Gửi lại" }).click();
+      await page.getByRole("dialog").getByRole("button", { name: "Trình lại" }).click();
       await expect(page).toHaveURL(/\/workspace\/requests$/);
       await page.context().close();
 
       const [request] = await sql`select status, reason from requests where id = ${requestId}`;
-      expect(request).toEqual({ status: "PENDING", reason: "Gặp khách hàng tại Đà Nẵng, đã bổ sung hóa đơn VAT" });
-      const rounds = await sql`select step_order, result from approvals where request_id = ${requestId} order by created_at`;
-      expect(rounds.map((r) => `${r.step_order}:${r.result}`)).toEqual(["1:APPROVED", "2:RETURNED", "1:WAITING"]);
+      expect(request).toEqual({ status: "IN_REVIEW", reason: "Gặp khách hàng tại Đà Nẵng, đã bổ sung hóa đơn VAT" });
+      const rounds = await sql`select round, step_order, result from approvals where request_id = ${requestId} and result <> 'CANCELLED' order by created_at, id`;
+      expect(rounds.map((r) => `${r.round}:${r.step_order}:${r.result}`)).toEqual(["1:1:APPROVED", "1:2:RETURNED", "2:2:WAITING", "2:2:WAITING"]);
       expect(await sql`select id from attachments where request_id = ${requestId}`).toHaveLength(1);
     });
 
-    await test.step("quản lý và kế toán duyệt lại nội dung đã bổ sung, đơn sang bước giám đốc tài chính", async () => {
-      for (const approver of ["itLead", "accountant"] as const) {
-        expect(
-          (await callAction(await apiAs(approver), "approveRequest", { approvalId: await waitingApprovalId(requestId) }))[1],
-        ).toBeNull();
-      }
+    await test.step("kế toán duyệt nội dung đã bổ sung, đơn sang bước giám đốc tài chính", async () => {
+      const [accountant] = await sql`select id from "user" where email = ${USERS.accountant.email}`;
+      const [own] = await sql`select id from approvals where request_id = ${requestId} and result = 'WAITING' and approver_id = ${accountant.id}`;
+      expect((await callAction(await apiAs("accountant"), "approveRequest", { approvalId: own.id }))[1]).toBeNull();
       const [next] = await sql`select step_name from approvals where request_id = ${requestId} and result = 'WAITING'`;
       expect(next.step_name).toBe("Giám đốc tài chính duyệt");
     });
   } finally {
-    await callAction(employee, "cancelRequest", { requestId });
+    await callAction(employee, "cancelRequest", { requestId, reason: "Dọn dữ liệu kiểm thử" });
   }
 });
 
@@ -96,7 +96,7 @@ test("đơn đang chờ bổ sung thì hủy được, gửi lại hai lần b�
   expect(secondError?.code).toBe("CONFLICT");
 
   expect((await callAction(itLead, "returnRequest", { approvalId: await waitingApprovalId(requestId), comment: "Lần 2" }))[1]).toBeNull();
-  expect((await callAction(employee, "cancelRequest", { requestId }))[1]).toBeNull();
+  expect((await callAction(employee, "cancelRequest", { requestId, reason: "Dọn dữ liệu kiểm thử" }))[1]).toBeNull();
   const [lead] = await sql`select id from "user" where email = ${USERS.itLead.email}`;
   const cancelled = await sql`
     select id from notifications where user_id = ${lead.id} and type = 'REQUEST_CANCELLED' and href like ${"%" + requestId}`;
@@ -108,7 +108,11 @@ test("đơn đang chờ bổ sung thì hủy được, gửi lại hai lần b�
 
 test("tệp đã gửi chỉ bị gỡ mềm khi bổ sung, phiên bản trước vẫn xem được", async ({ browser }) => {
   const employee = await apiAs("employee");
-  const requestId = await createSubmittedExpense(employee, `Giữ bằng chứng ${Date.now()}`);
+  const [created] = await callAction<{ id: string }>(employee, "createDraft", {
+    ...expenseDraft(`Giữ bằng chứng ${Date.now()}`),
+    requestTypeId: await requestTypeId("EXPENSE"),
+  });
+  const requestId = created!.id;
   const [owner] = await sql`select requester_id from requests where id = ${requestId}`;
   async function attach(fileName: string) {
     const key = crypto.randomUUID();
@@ -122,6 +126,7 @@ test("tệp đã gửi chỉ bị gỡ mềm khi bổ sung, phiên bản trướ
 
   try {
     const submitted = await attach("bao_gia_cu.pdf");
+    expect((await callAction(employee, "submitRequest", { requestId }))[1]).toBeNull();
     expect(
       (await callAction(await apiAs("itLead"), "returnRequest", {
         approvalId: await waitingApprovalId(requestId),
@@ -144,16 +149,16 @@ test("tệp đã gửi chỉ bị gỡ mềm khi bổ sung, phiên bản trướ
 
     const page = await pageAs(browser, "employee");
     await page.goto(`/workspace/requests/${requestId}/edit`);
-    await expect(page.getByText("Cần bổ sung ở bước").filter({ visible: true })).toBeVisible();
+    await expect(page.getByText("Đơn bị trả lại ở bước").filter({ visible: true })).toBeVisible();
     await expect(page.getByText("bao_gia_cu.pdf")).toHaveCount(0);
+    expect((await callAction(employee, "resubmitRequest", { requestId }))[1]).toBeNull();
     await page.goto(`/workspace/requests/${requestId}`);
     await expect(page.getByText("Đã gỡ khi bổ sung")).toBeVisible();
-    await page.getByText("Lần gửi 1").click();
-    await expect(page.getByRole("link", { name: "bao_gia_cu.pdf" })).toHaveCount(2);
+    await clickUntilVisible(page.getByRole("button", { name: /Vòng 2 · gửi lại lúc/ }), page.getByRole("cell", { name: "Đã gỡ" }));
     const download = await page.request.get(`/api/files/${submitted.id}`);
     expect(download.status()).toBe(200);
     await page.context().close();
   } finally {
-    await callAction(employee, "cancelRequest", { requestId });
+    await callAction(employee, "cancelRequest", { requestId, reason: "Dọn dữ liệu kiểm thử" });
   }
 });
