@@ -562,5 +562,5 @@ export async function canReduceItems(userId: string, requestId: string) {
     getActorContext(userId),
   ]);
   if (!request) return false;
-  return waiting.some((w) => decideAct({ ...w, requesterId: request.requesterId }, context, context.delegators).allowed);
+  return waiting.some((w) => decideAct({ ...w, requesterId: request.requesterId }, context.id, context.delegators.map((d) => d.id)).allowed);
 }

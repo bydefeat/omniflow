@@ -9,7 +9,6 @@ import {
   ReconciliationOutlined,
   WalletOutlined,
   DashboardOutlined,
-  DollarOutlined,
   FileSearchOutlined,
   FileTextOutlined,
   HistoryOutlined,

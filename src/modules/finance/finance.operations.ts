@@ -377,7 +377,7 @@ export async function reduceApprovedItems(tx: Tx, actor: Actor, requestId: strin
     .for("update");
   const context = await getActorContext(actor.id);
   const turn = waiting
-    .map((w) => ({ w, decision: decideAct({ ...w, requesterId: request.requesterId }, context, context.delegators) }))
+    .map((w) => ({ w, decision: decideAct({ ...w, requesterId: request.requesterId }, context.id, context.delegators.map((d) => d.id)) }))
     .find((x) => x.decision.allowed);
   if (!turn || !turn.decision.allowed) deny("Chỉ người đang giữ lượt duyệt đơn này được duyệt giảm");
   const onBehalfOfId = turn.decision.onBehalfOfId;

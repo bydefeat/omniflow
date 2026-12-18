@@ -8,7 +8,7 @@ import { user } from "@/modules/users/users.schema";
 import { buildFormValidator, type FormField } from "@/modules/request-types/request-types.validation";
 import { ActionError, authedProcedure } from "@/shared/libs/action.lib";
 import { db } from "@/shared/libs/db.lib";
-import { computeLine, computeTotals, normalizeQuantity, parseVnd } from "@/shared/libs/money.lib";
+import { computeLine, computeTotals, isVatRate, normalizeQuantity, parseVnd } from "@/shared/libs/money.lib";
 import { deleteStoredFile, readStoredFile, saveFile } from "@/shared/libs/storage.lib";
 
 import {
@@ -326,7 +326,12 @@ export const cloneRequest = authedProcedure
           .from(requestItems)
           .where(eq(requestItems.requestId, source.id))
           .orderBy(requestItems.sortOrder);
-        await replaceItems(tx, created.id, items, type.hasLineItems);
+        await replaceItems(
+          tx,
+          created.id,
+          items.map((item) => ({ ...item, vatRate: isVatRate(item.vatRate) ? item.vatRate : "KCT" })),
+          type.hasLineItems,
+        );
         if (copies.length) {
           await tx.insert(attachments).values(
             copies.map(({ file, key }) => ({

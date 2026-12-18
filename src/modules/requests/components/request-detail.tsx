@@ -50,7 +50,7 @@ function ItemsTable({ items, totalAmount }: { items: ItemRow[]; totalAmount: str
           title: "Thành tiền",
           width: 140,
           align: "right",
-          render: (_, row) => formatVnd(row.totalAmount ?? row.amount),
+          render: (_, row) => formatVnd((row.totalAmount ?? row.amount ?? null) as string | null),
         },
         ...(reduced
           ? [
