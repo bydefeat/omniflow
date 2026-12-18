@@ -12,6 +12,7 @@ export const FUNCTIONAL_ROLES = [
   { value: "cashier", label: "Thủ quỹ" },
   { value: "clerk", label: "Văn thư" },
   { value: "hr", label: "Nhân sự" },
+  { value: "office_manager", label: "Quản lý hành chính" },
   { value: "cfo", label: "Giám đốc tài chính" },
   { value: "ceo", label: "Tổng giám đốc" },
 ] as const;
