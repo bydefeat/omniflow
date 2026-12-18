@@ -63,7 +63,7 @@ test("admin xuất CSV danh sách đơn theo bộ lọc; nhân viên bị chặn
     expect(response.headers()["content-disposition"]).toMatch(/attachment; filename="don-yeu-cau-\d{8}\.csv"/);
     const body = await response.text();
     const lines = body.replace(/^﻿/, "").trim().split("\r\n");
-    expect(lines[0]).toBe("Mã đơn,Tiêu đề,Loại đơn,Mã NV,Người đề xuất,Phòng ban,Trạng thái,Tổng tiền,Ngày gửi,Hoàn tất");
+    expect(lines[0]).toBe("Mã đơn,Tiêu đề,Loại đơn,Mã NV,Người đề xuất,Phòng ban,Trạng thái,Tổng tiền,Ngày gửi,Kết thúc duyệt");
     expect(lines).toHaveLength(2);
     expect(lines[1]).toContain(`"${title.replaceAll('"', '""')}"`);
     expect(lines[1]).toContain("Đang duyệt");

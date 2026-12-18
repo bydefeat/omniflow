@@ -421,7 +421,7 @@ async function seedDemo(boardId: string) {
   await seedDocuments({ password, demo: true });
   await seedSignatures();
   await seedLeave();
-  await seedBookings(true);
+  await seedBookings();
   const { requestIds } = await seedAssets();
   await seedRecords({ requestIds });
 
@@ -434,10 +434,7 @@ async function main() {
   await ensureFinanceGuards(db);
   await seedHolidays();
   if (process.argv.includes("--demo")) await seedDemo(boardId);
-  else {
-    await seedDocuments({ password: "", demo: false });
-    await seedBookings(false);
-  }
+  else await seedDocuments({ password: "", demo: false });
   console.info("Seed xong");
   process.exit(0);
 }

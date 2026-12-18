@@ -121,7 +121,7 @@ test("duyệt xong: người ký nhận thông báo và việc cần làm, ngư�
   const [created, error] = await callAction<{ id: string }>(employee, "createDraft", {
     title: `Nghỉ phép theo dõi ${stamp}`,
     reason: "Việc gia đình",
-    formData: { leaveKind: "Nghỉ phép năm", leaveDates: ["2027-02-04", "2027-02-05"], handover: "Đặng Thu Trang" },
+    formData: { leaveKind: "Nghỉ phép năm", leaveDates: ["2027-02-04", "2027-02-05"], handover: await userId("deputy") },
     items: [],
     requestTypeId: await requestTypeId("LEAVE"),
   });
@@ -162,6 +162,7 @@ test("duyệt xong: người ký nhận thông báo và việc cần làm, ngư�
   await expect(lead.getByTestId("outgoing-todo-link")).toBeVisible();
   await page.context().close();
   await lead.context().close();
+  await sql`delete from leave_records where request_id = ${requestId}`;
 });
 
 test("huy hiệu chờ duyệt khớp danh sách sau khi duyệt", async ({ browser }) => {

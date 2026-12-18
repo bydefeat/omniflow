@@ -3,7 +3,6 @@ import { eq } from "drizzle-orm";
 import { user } from "@/modules/users/users.schema";
 import { db } from "@/shared/libs/db.lib";
 
-import { ensureBookingGuards } from "./bookings.guards";
 import { bookingResources, bookings } from "./bookings.schema";
 import { addDays, vnDate, vnStartOfDay } from "./bookings.service";
 
@@ -15,9 +14,7 @@ const RESOURCES = [
   { kind: "VEHICLE" as const, name: "Ford Transit", capacity: 16, plate: "30K-678.90", driverName: "Trần Văn Lực" },
 ];
 
-export async function seedBookings(demo: boolean) {
-  await ensureBookingGuards(db);
-  if (!demo) return;
+export async function seedBookings() {
   await db.insert(bookingResources).values(RESOURCES).onConflictDoNothing();
   const [existing] = await db.select({ id: bookings.id }).from(bookings).limit(1);
   if (existing) return;

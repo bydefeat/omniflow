@@ -52,9 +52,10 @@ test("HC1: đặt phòng họp xác nhận ngay, trùng giờ bị chặn bởi 
   const itLead = await apiAs("itLead");
   const room = await resourceId("Phòng họp nhỏ 3A");
   const time = slot(20 + (Date.now() % 50), 10, 2);
+  const meeting = `Họp nhóm kiểm thử E2E ${Date.now()}`;
   const [booked, error] = await callAction<{ id: string; status: string }>(employee, "createBooking", {
     resourceId: room,
-    title: "Họp nhóm kiểm thử E2E",
+    title: meeting,
     attendees: 4,
     ...time,
   });
@@ -82,7 +83,7 @@ test("HC1: đặt phòng họp xác nhận ngay, trùng giờ bị chặn bởi 
   await expect(page.getByRole("heading", { name: "Phòng họp & xe" })).toBeVisible();
   await expect(page.getByText("Họp giao ban tuần").first()).toBeVisible();
   await page.getByRole("tab", { name: /Lịch của tôi/ }).click();
-  await expect(page.getByText("Họp nhóm kiểm thử E2E")).toBeVisible();
+  await expect(page.getByText(meeting)).toBeVisible();
   await expect(page.getByText("Đã hủy").first()).toBeVisible();
   await page.context().close();
 });
