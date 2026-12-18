@@ -8,8 +8,8 @@ import { db } from "@/shared/libs/db.lib";
 
 import { ensureFinanceGuards } from "./finance.guards";
 import { loadActor } from "./finance.ledger";
-import { setBudgetPlan } from "./finance.operations";
-import { budgets, expenseCategories, financeTypeSettings, spendingAuthorizations } from "./finance.schema";
+import { saveSupplier, setBudgetPlan } from "./finance.operations";
+import { budgets, expenseCategories, financeTypeSettings, spendingAuthorizations, suppliers } from "./finance.schema";
 import { vnYear } from "./finance.service";
 
 type EnsureUser = (input: {
@@ -163,6 +163,15 @@ export async function seedFinance(options: { ensureUser: EnsureUser; password: s
         });
       });
     }
+  }
+
+  const SUPPLIERS = [
+    { taxCode: "0100112437", name: "Công ty TNHH Thiết bị Tin học Hà Nội", address: "Số 1 Phố Huế, Hai Bà Trưng, Hà Nội", bankName: "Vietcombank - CN Hà Nội", bankAccountNo: "0011001234567", beneficiaryName: "CONG TY TNHH THIET BI TIN HOC HA NOI" },
+    { taxCode: "0100109106", name: "Công ty Cổ phần Văn phòng phẩm Hồng Hà", address: "25 Lý Thường Kiệt, Hoàn Kiếm, Hà Nội", bankName: null, bankAccountNo: null, beneficiaryName: null },
+  ];
+  for (const supplier of SUPPLIERS) {
+    const [existing] = await db.select({ id: suppliers.id }).from(suppliers).where(eq(suppliers.taxCode, supplier.taxCode));
+    if (!existing) await db.transaction(async (tx) => saveSupplier(tx, await loadActor(tx, admin.id), { ...supplier, isActive: true }));
   }
 
   const [authorization] = await db

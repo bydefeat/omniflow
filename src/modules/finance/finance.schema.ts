@@ -144,6 +144,33 @@ export const payeeBankAccounts = pgTable(
   ],
 );
 
+export const suppliers = pgTable(
+  "suppliers",
+  {
+    id: id(),
+    taxCode: varchar({ length: 14 }).notNull().unique(),
+    name: varchar({ length: 300 }).notNull(),
+    address: varchar({ length: 300 }),
+    bankName: varchar({ length: 200 }),
+    bankAccountNoEncrypted: text(),
+    bankAccountLast4: varchar({ length: 4 }),
+    beneficiaryName: varchar({ length: 200 }),
+    isActive: boolean().notNull().default(true),
+    createdById: text()
+      .notNull()
+      .references(() => user.id),
+    ...timestamps,
+  },
+  (t) => [
+    check("suppliers_tax_code", sql`${t.taxCode} ~ '^[0-9]{10}(-[0-9]{3})?$'`),
+    check(
+      "suppliers_bank_fields",
+      sql`(${t.bankAccountNoEncrypted} is null and ${t.bankAccountLast4} is null)
+        or (${t.bankAccountNoEncrypted} is not null and ${t.bankAccountLast4} ~ '^[0-9]{4}$' and ${t.bankName} is not null and ${t.beneficiaryName} is not null)`,
+    ),
+  ],
+);
+
 export const budgets = pgTable(
   "budgets",
   {
@@ -225,6 +252,7 @@ export const requestFinance = pgTable(
     settlementConfirmedAt: timestamp({ withTimezone: true }),
     settlementConfirmedById: text().references(() => user.id),
     acceptanceEnvelopeId: text().references(() => signingEnvelopes.id),
+    supplierId: text().references(() => suppliers.id),
     ...timestamps,
   },
   (t) => [

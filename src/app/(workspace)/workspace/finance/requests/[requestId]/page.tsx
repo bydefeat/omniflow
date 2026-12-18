@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
 import { RequestFinancePanel } from "@/modules/finance/components/request-finance-panel";
-import { canReduceItems, canViewRequestFinance, getFinanceAccess, getRequestFinancePanel, listOpenAdvancesOf } from "@/modules/finance/finance.query";
+import { canReduceItems, canViewRequestFinance, getFinanceAccess, getRequestFinancePanel, listOpenAdvancesOf, listSuppliers } from "@/modules/finance/finance.query";
 import { PageHeader } from "@/shared/components/ui/page-header";
 import { requireSession } from "@/shared/libs/session.lib";
 
@@ -16,9 +16,10 @@ export default async function RequestFinancePage({ params }: PageProps<"/workspa
   const data = await getRequestFinancePanel(requestId);
   if (!data) notFound();
   const isRequester = data.requesterId === user.id;
-  const [canReduce, openAdvances] = await Promise.all([
+  const [canReduce, openAdvances, suppliers] = await Promise.all([
     canReduceItems(user.id, requestId),
     isRequester && data.kind === "SETTLEMENT" ? listOpenAdvancesOf(user.id) : [],
+    data.kind === "PURCHASE" || data.kind === "PAYMENT" ? listSuppliers() : [],
   ]);
   return (
     <>
@@ -26,6 +27,7 @@ export default async function RequestFinancePage({ params }: PageProps<"/workspa
       <RequestFinancePanel
         data={data}
         openAdvances={openAdvances}
+        suppliers={suppliers}
         viewer={{
           isRequester,
           canPrepare: access.canPrepare,

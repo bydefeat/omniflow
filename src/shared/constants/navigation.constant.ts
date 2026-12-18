@@ -18,6 +18,7 @@ import {
   ProfileOutlined,
   ReadOutlined,
   SafetyCertificateOutlined,
+  ShopOutlined,
   SignatureOutlined,
   SendOutlined,
   SwapOutlined,
@@ -126,6 +127,13 @@ export const WORKSPACE_NAV: NavItem[] = [
     label: "Tạm ứng",
     href: "/workspace/finance/advances",
     icon: createElement(WalletOutlined),
+    access: "finance",
+  },
+  {
+    key: "finance-suppliers",
+    label: "Nhà cung cấp",
+    href: "/workspace/finance/suppliers",
+    icon: createElement(ShopOutlined),
     access: "finance",
   },
   {

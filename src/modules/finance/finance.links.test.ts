@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { defaultSettlementDue, linkCapProblem, linkSourceProblem, linkTargetOf } from "./finance.service";
+import {
+  defaultSettlementDue,
+  invoiceComparison,
+  linkCapProblem,
+  linkSourceProblem,
+  linkTargetOf,
+  voucherInvoiceProblem,
+} from "./finance.service";
 
 describe("request links", () => {
   it("maps sources to the request they may produce", () => {
@@ -37,5 +44,23 @@ describe("request links", () => {
     assert.equal(defaultSettlementDue("2027-03-01", "2026-12-18", 30), "2027-01-17");
     assert.equal(defaultSettlementDue("2026-12-01", "2026-12-18", 30), "2026-12-19");
     assert.equal(defaultSettlementDue(null, "2026-12-18", 30), "2027-01-17");
+  });
+});
+
+describe("supplier invoices and vouchers", () => {
+  it("compares invoices with the approved amount first", () => {
+    assert.equal(invoiceComparison({ invoiceTotal: 0n, invoiceCount: 0, proposed: 10n, approved: null }), null);
+    assert.equal(invoiceComparison({ invoiceTotal: 25_740_000n, invoiceCount: 1, proposed: 26_400_000n, approved: 25_740_000n }), null);
+    assert.match(
+      invoiceComparison({ invoiceTotal: 35_200_000n, invoiceCount: 1, proposed: 26_400_000n, approved: 25_740_000n })!,
+      /vượt số được duyệt 25\.740\.000 .* là 9\.460\.000/,
+    );
+    assert.match(invoiceComparison({ invoiceTotal: 5n, invoiceCount: 1, proposed: 10n, approved: null })!, /thấp hơn tổng đề nghị/);
+  });
+
+  it("blocks paying more than the invoices", () => {
+    assert.equal(voucherInvoiceProblem({ invoiceCount: 0, invoiceTotal: 0n, committedAfter: 10n }), null);
+    assert.equal(voucherInvoiceProblem({ invoiceCount: 1, invoiceTotal: 10n, committedAfter: 10n }), null);
+    assert.match(voucherInvoiceProblem({ invoiceCount: 1, invoiceTotal: 10n, committedAfter: 11n })!, /vượt tổng hóa đơn/);
   });
 });

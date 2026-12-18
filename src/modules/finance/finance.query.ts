@@ -26,6 +26,7 @@ import {
   requestFinance,
   requestInvoices,
   spendingAuthorizations,
+  suppliers,
   voucherReceipts,
 } from "./finance.schema";
 import { linkSourceProblem, linkTargetOf, maskAccount, vnDate, vnYear } from "./finance.service";
@@ -210,6 +211,7 @@ export async function getRequestFinancePanel(requestId: string) {
     reductions,
     budget: budget && { ...budget, available: (vnd(budget.plan) - vnd(budget.reserved) - vnd(budget.consumed)).toString() },
     advance,
+    supplierId: finance?.rf.supplierId ?? null,
   };
 }
 
@@ -236,6 +238,9 @@ const committedSql = sql<string>`coalesce((select sum(case when pv.kind = 'PAYME
   from payment_vouchers pv where pv.request_id = ${requests.id}
   and ((pv.kind = 'PAYMENT' and pv.status <> 'VOIDED') or (pv.kind = 'REVERSAL' and pv.status = 'CONFIRMED'))), 0)::text`;
 
+const linkedSql = sql<string>`coalesce((select sum(coalesce(lr.approved_amount, lr.total_amount)) from requests lr
+  where lr.source_request_id = ${requests.id} and lr.status in ('IN_REVIEW', 'RETURNED', 'APPROVED', 'COMPLETED')), 0)::text`;
+
 export async function listPayables() {
   return db
     .select({
@@ -253,11 +258,24 @@ export async function listPayables() {
       completedAt: requests.completedAt,
       unverifiedInvoices: sql<number>`(select count(*) from request_invoices ri where ri.request_id = ${requests.id}
         and ri.voided_at is null and ri.verification_result is distinct from 'VALID')::int`,
+      linkedAmount: linkedSql,
+      attachedDocuments: sql<number>`((select count(*) from attachments a where a.request_id = ${requests.id} and a.removed_at is null and a.comment_id is null)
+        + (select count(*) from request_invoices ri where ri.request_id = ${requests.id} and ri.voided_at is null and ri.attachment_id is null))::int`,
+      approvedLines: sql<string>`coalesce((select string_agg(ri.name || ' ' || replace(trim_scale(ri.approved_quantity)::text, '.', ',') || ' ' || ri.unit, '; ' order by ri.sort_order)
+        from request_items ri where ri.request_id = ${requests.id} and ri.approved_quantity > 0), '')`,
+      supplierName: suppliers.name,
+      supplierAddress: suppliers.address,
+      supplierBankName: suppliers.bankName,
+      supplierBankLast4: suppliers.bankAccountLast4,
+      supplierBeneficiary: suppliers.beneficiaryName,
+      invoiceSeller: sql<string | null>`(select ri.seller_name from request_invoices ri where ri.request_id = ${requests.id} and ri.voided_at is null order by ri.created_at limit 1)`,
     })
     .from(requests)
     .innerJoin(user, eq(user.id, requests.requesterId))
     .innerJoin(financeTypeSettings, eq(financeTypeSettings.requestTypeId, requests.requestTypeId))
     .leftJoin(departments, eq(departments.id, requests.departmentId))
+    .leftJoin(requestFinance, eq(requestFinance.requestId, requests.id))
+    .leftJoin(suppliers, eq(suppliers.id, requestFinance.supplierId))
     .where(inArray(requests.paymentStatus, ["UNPAID", "PARTIALLY_PAID"]))
     .orderBy(asc(requests.completedAt));
 }
@@ -665,3 +683,22 @@ export async function getRequestLinks(requestId: string, viewerId: string) {
 }
 
 export type RequestLinks = NonNullable<Awaited<ReturnType<typeof getRequestLinks>>>;
+
+export async function listSuppliers(options: { activeOnly?: boolean } = {}) {
+  return db
+    .select({
+      id: suppliers.id,
+      taxCode: suppliers.taxCode,
+      name: suppliers.name,
+      address: suppliers.address,
+      bankName: suppliers.bankName,
+      bankAccountLast4: suppliers.bankAccountLast4,
+      beneficiaryName: suppliers.beneficiaryName,
+      isActive: suppliers.isActive,
+    })
+    .from(suppliers)
+    .where(options.activeOnly ? eq(suppliers.isActive, true) : undefined)
+    .orderBy(asc(suppliers.name));
+}
+
+export type SupplierRow = Awaited<ReturnType<typeof listSuppliers>>[number];

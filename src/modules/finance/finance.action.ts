@@ -25,6 +25,7 @@ import {
   saveExpenseCategory,
   saveFinanceDetails,
   saveFinanceSetting,
+  saveSupplier,
   saveTypeSettings,
   setBudgetPlan,
   signVoucher,
@@ -49,6 +50,7 @@ import {
   settingValueSchemas,
   settlementInput,
   signVoucherInput,
+  supplierInput,
   typeSettingsInput,
   verifyInvoiceInput,
   voidVoucherInput,
@@ -210,3 +212,8 @@ export const startAcceptanceSigningAction = authedProcedure
   .createServerAction()
   .input(idInput)
   .handler(async ({ input, ctx }) => startAcceptanceSigning(await db.transaction((tx) => loadActor(tx, ctx.user.id)), input.id));
+
+export const saveSupplierAction = authedProcedure
+  .createServerAction()
+  .input(supplierInput)
+  .handler(async ({ input, ctx }) => withActor(ctx.user.id, (tx, actor) => saveSupplier(tx, actor, input)));

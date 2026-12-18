@@ -28,7 +28,7 @@ import {
   type Tx,
   vnd,
 } from "./finance.ledger";
-import { requestFinance } from "./finance.schema";
+import { requestFinance, suppliers } from "./finance.schema";
 import {
   defaultSettlementDue,
   type LinkTarget,
@@ -157,6 +157,13 @@ export async function createLinkedDraft(tx: Tx, actor: Actor & { departmentId: s
     })
     .returning({ id: requests.id });
   await replaceItems(tx, created.id, draft.items, type.hasLineItems);
+  const sourceFinance = await loadRequestFinance(tx, source.id);
+  if (wanted === "PAYMENT" && sourceFinance?.supplierId) {
+    const [supplier] = await tx.select({ name: suppliers.name }).from(suppliers).where(eq(suppliers.id, sourceFinance.supplierId));
+    await ensureRequestFinance(tx, created.id);
+    await tx.update(requestFinance).set({ supplierId: sourceFinance.supplierId }).where(eq(requestFinance.requestId, created.id));
+    if (supplier) await tx.update(requests).set({ formData: { payee: supplier.name } }).where(eq(requests.id, created.id));
+  }
   if (wanted === "ADVANCE") {
     const settings = await loadSettings(tx);
     await ensureRequestFinance(tx, created.id);

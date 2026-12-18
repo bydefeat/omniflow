@@ -29,6 +29,7 @@ import {
   advanceDueDateProblem,
   advanceEligibilityProblem,
   budgetAvailability,
+  invoiceComparison,
   invoiceTotalProblem,
   paymentStatusOf,
   reviewReservationTarget,
@@ -143,6 +144,13 @@ export async function beforeSubmitValidate(tx: Tx, requestId: string): Promise<{
     );
     if (problem) fail(problem);
   }
+  const mismatch = invoiceComparison({
+    invoiceTotal: invoices.reduce((sum, i) => sum + vnd(i.totalAmount), 0n),
+    invoiceCount: invoices.length,
+    proposed: totals.total,
+    approved: null,
+  });
+  if (mismatch && !type.requireInvoices) warnings.push(mismatch);
   const flagged = invoices.filter((i) => i.vatNonDeductible || i.citNonDeductible);
   if (flagged.length > 0) {
     warnings.push(`${flagged.length} hóa đơn bị gắn cờ không được khấu trừ thuế hoặc không được tính chi phí được trừ`);

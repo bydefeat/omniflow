@@ -333,3 +333,19 @@ export function defaultSettlementDue(tripEnd: string | null, today: string, maxD
   if (wanted <= today) return addDays(today, 1);
   return wanted > limit ? limit : wanted;
 }
+
+export function invoiceComparison(input: { invoiceTotal: Vnd; invoiceCount: number; proposed: Vnd | null; approved: Vnd | null }) {
+  if (input.invoiceCount === 0) return null;
+  const base = input.approved ?? input.proposed;
+  if (base == null || input.invoiceTotal === base) return null;
+  const label = input.approved != null ? "số được duyệt" : "tổng đề nghị";
+  if (input.invoiceTotal > base) {
+    return `Tổng hóa đơn ${formatVnd(input.invoiceTotal)} vượt ${label} ${formatVnd(base)} là ${formatVnd(input.invoiceTotal - base)}: chỉ được chi tối đa ${formatVnd(base)}; phần vượt cần phê duyệt bổ sung hoặc hóa đơn điều chỉnh của người bán`;
+  }
+  return `Tổng hóa đơn ${formatVnd(input.invoiceTotal)} thấp hơn ${label} ${formatVnd(base)}: chỉ được chi theo giá trị hóa đơn hợp lệ, thiếu ${formatVnd(base - input.invoiceTotal)}`;
+}
+
+export function voucherInvoiceProblem(input: { invoiceCount: number; invoiceTotal: Vnd; committedAfter: Vnd }) {
+  if (input.invoiceCount === 0 || input.committedAfter <= input.invoiceTotal) return null;
+  return `Tổng chi ${formatVnd(input.committedAfter)} sẽ vượt tổng hóa đơn hợp lệ ${formatVnd(input.invoiceTotal)} của đơn; mọi khoản chi phải có chứng từ hợp lệ theo Luật Kế toán 2015`;
+}
