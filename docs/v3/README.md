@@ -16,8 +16,9 @@ v2 đã có động cơ duyệt nhiều bước, văn thư, ký số và chi ti�
 | Cầm đơn đi xin chữ ký từng phòng | Lộ trình duyệt tự tính theo số tiền, phòng ban, hạn mức; ai đang giữ đơn hiện ngay trên đơn |
 | Hỏi phòng nhân sự còn bao nhiêu ngày phép | Số ngày phép còn lại hiện khi làm đơn, chặn vượt phép và trùng lịch |
 | Nghỉ phép thì đơn chờ duyệt bị treo | Người được bàn giao tự nhận ủy quyền duyệt trong những ngày nghỉ |
-| Gọi điện hỏi phòng họp còn trống | Lịch phòng; CSDL chặn đặt trùng giờ |
+| Gọi điện hỏi phòng họp còn trống | Lịch phòng và lưới giờ xem được trên điện thoại; họp định kỳ đặt một lần, báo trước buổi trùng; CSDL chặn đặt trùng giờ |
 | Viết giấy xin xe, chờ hành chính ký | Đặt xe sinh đơn, hành chính duyệt thì giữ lịch |
+| Sổ lệnh điều xe, nhật trình ghi tay, cuối tháng cộng km và xăng | Lệnh điều xe PDF, nhật trình nhập sau chuyến, báo cáo sử dụng xe theo tháng |
 | Photo quyết định mua sắm kèm đề nghị thanh toán | Lập đề nghị thanh toán từ đơn mua sắm; hệ thống trừ số đã đề nghị, chặn chi quá số được duyệt và quá hóa đơn |
 | Biên bản nghiệm thu, biên bản bàn giao tài sản ký tay | Sinh PDF, ký số hai bên, tài sản đổi người giữ khi ký xong |
 | Kế toán nhắn "đã chi chưa?" | Người đề nghị nhận thông báo và email khi phiếu chi được ký và chi |
@@ -45,7 +46,7 @@ Tài khoản mới: `hanhchinh@omniflow.local` (Quản lý hành chính).
 ## Chưa làm
 
 - Nghỉ nửa ngày; thâm niên chưa trừ thời gian nghỉ không lương dài.
-- Đặt lịch lặp, lệnh điều xe và nhật ký hành trình.
+- Sửa hàng loạt lịch lặp; lái xe tự ghi nhật trình; định mức nhiên liệu, bảo dưỡng xe.
 - Khấu hao, kiểm kê, hội đồng thanh lý tài sản.
 - Biên bản giao nhận hồ sơ khi nộp lưu, tiêu hủy hồ sơ hết hạn.
 - Ký phiếu chi dùng mật khẩu, ký văn bản dùng PIN chứng thư. Sẽ thống nhất khi có chứng thư số thật.

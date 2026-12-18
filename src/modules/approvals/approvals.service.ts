@@ -125,20 +125,25 @@ export function buildRoute(
       const missing = resolved.map((a) => missingAssigneeText(a, roleLabel));
       problems.push(`Bước "${config.name}": ${[...new Set(missing)].join("; ")}. Vui lòng liên hệ quản trị viên.`);
     } else if (candidates.length === 0) {
-      const manager = context.requester.manager;
-      if (!manager || manager.id === context.requester.id) {
+      const manager = context.requester.manager?.id === context.requester.id ? null : context.requester.manager;
+      const target = manager ?? context.ceo.find((u) => u.id !== context.requester.id) ?? null;
+      if (!target) {
         problems.push(
-          `Bước "${config.name}": người làm đơn là người duyệt duy nhất nhưng chưa có quản lý trực tiếp để chuyển lên. Vui lòng liên hệ quản trị viên.`,
+          `Bước "${config.name}": người làm đơn là người duyệt duy nhất nhưng chưa có quản lý trực tiếp hay Tổng giám đốc để chuyển lên. Vui lòng liên hệ quản trị viên.`,
         );
       } else {
-        candidates = [manager];
+        candidates = [target];
         step = {
           ...step,
           mode: "ONE",
           quorum: null,
-          assignees: [{ kind: "USER", role: null, userId: manager.id, required: false }],
+          assignees: [{ kind: "USER", role: null, userId: target.id, required: false }],
         };
-        reasons.push(`Người làm đơn là người duyệt duy nhất của bước, chuyển lên quản lý trực tiếp ${manager.name}`);
+        reasons.push(
+          manager
+            ? `Người làm đơn là người duyệt duy nhất của bước, chuyển lên quản lý trực tiếp ${target.name}`
+            : `Người làm đơn là người duyệt duy nhất của bước và chưa có quản lý trực tiếp, chuyển lên Tổng giám đốc ${target.name}`,
+        );
       }
     } else if (config.mode === "QUORUM" && candidates.length < (config.quorum ?? 1)) {
       problems.push(

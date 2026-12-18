@@ -6,10 +6,12 @@ Phân hệ này thay ba việc mà văn phòng công ty thường làm bằng s�
 
 **Dữ liệu**
 - `booking_resources`: phòng họp (`ROOM`: sức chứa, vị trí) và xe (`VEHICLE`: biển số, số chỗ, lái xe), có cờ đang sử dụng.
-- `bookings`: người đặt, nội dung, thời gian, số người, nơi đến (bắt buộc với xe), trạng thái `PENDING | CONFIRMED | CANCELLED`, đơn đề nghị gắn kèm (`request_id`), người hủy và lý do hủy.
+- `bookings`: người đặt, nội dung, thời gian, số người, nơi đến (bắt buộc với xe), trạng thái `PENDING | CONFIRMED | CANCELLED`, đơn đề nghị gắn kèm (`request_id`), người hủy và lý do hủy, mã chuỗi lịch lặp (`series_id`, có chỉ mục `(series_id, starts_at)`).
+- `vehicle_trips`: lệnh điều xe và nhật trình của một lịch xe (mỗi lịch tối đa một lệnh, `booking_id` duy nhất). Gồm số lệnh `LĐX-năm-số` (duy nhất), lái xe, điện thoại, ghi chú cho lái xe, người lập lệnh và thời điểm; sau chuyến có số công-tơ-mét đi/về, giờ đi/về thực tế, tiền nhiên liệu, phí cầu đường (VND, `numeric(18,0)`), ghi chú, người ghi và thời điểm ghi.
+- Ràng buộc CSDL của `vehicle_trips`: `odometer_end >= odometer_start` và `odometer_start >= 0`; `actual_end > actual_start`; hai khoản tiền không âm; nhóm cột nhật trình hoặc trống hết hoặc có đủ (`num_nulls(...) in (0, 7)`).
 
 **Không cho đặt trùng giờ**
-- Ràng buộc `EXCLUDE USING gist (resource_id WITH =, tstzrange(starts_at, ends_at) WITH &&) WHERE status <> 'CANCELLED'` nằm trong `docs/v3/sql/bookings_no_overlap.sql`. Seed chạy lại file này mỗi lần qua `ensureBookingGuards` nên lệnh không lỗi khi chạy lặp. Hai người bấm đặt cùng lúc thì CSDL chỉ nhận một lượt, người còn lại nhận thông báo "Khung giờ này đã có người đặt".
+- Ràng buộc `bookings_no_overlap`: `EXCLUDE USING gist (resource_id WITH =, tstzrange(starts_at, ends_at) WITH &&) WHERE status <> 'CANCELLED'`, nằm trong migration `0015_nghiep_vu_v3.sql`. Hai người bấm đặt cùng lúc thì CSDL chỉ nhận một lượt, người còn lại nhận thông báo "Khung giờ này đã có người đặt". Mọi thao tác dời giờ hay đổi xe bên dưới đều chỉ cập nhật dòng `bookings` nên vẫn được ràng buộc này bảo vệ.
 - Lịch xe đang chờ duyệt (`PENDING`) cũng giữ chỗ, nên trong lúc chờ duyệt không ai đặt chồng được.
 - Ứng dụng kiểm tra thêm: không đặt lùi về quá khứ, đặt trước tối đa 180 ngày, mỗi lượt phòng tối đa 12 giờ, mỗi lượt xe tối đa 7 ngày, số người không vượt sức chứa.
 
@@ -21,7 +23,41 @@ Phân hệ này thay ba việc mà văn phòng công ty thường làm bằng s�
   - đơn bị từ chối hoặc bị hủy thì lịch xe chuyển `CANCELLED` và giải phóng khung giờ;
   - đơn bị trả lại hoặc rút về thì lịch vẫn được giữ.
 - Người đặt hủy lịch xe đang chờ duyệt thì hệ thống hủy luôn đơn đề nghị. Quản lý hành chính được hủy lịch của bất kỳ ai, nhưng phải ghi lý do.
-- Màn hình có lịch tuần dạng ma trận phòng/xe × ngày (nút "+" để đặt nhanh vào ô), tab "Lịch của tôi", và tab "Danh mục phòng & xe" dành cho Quản lý hành chính.
+- Quản lý hành chính tự đặt xe: bước duyệt loại người làm đơn ra. Nếu không còn ai khác giữ vai trò `office_manager`, đơn chuyển lên quản lý trực tiếp (với dữ liệu demo là Tổng giám đốc). Nếu người làm đơn chưa có quản lý trực tiếp, đơn chuyển lên Tổng giám đốc (`buildRoute` trong `approvals.service.ts`). Người làm đơn không bao giờ duyệt được đơn của chính mình (`OWN_REQUEST`).
+- Màn hình có lịch tuần dạng ma trận phòng/xe × ngày (nút "+" để đặt nhanh vào ô), tab "Lưới giờ", tab "Lịch của tôi", và hai tab dành cho Quản lý hành chính: "Điều xe & nhật trình", "Danh mục phòng & xe".
+
+**Đặt phòng lặp lại** (`createBookingSeries`)
+- Chỉ áp dụng cho phòng họp. Xe công vẫn đặt theo từng chuyến vì mỗi chuyến cần một đơn duyệt.
+- Chọn "Hằng ngày" hoặc "Hằng tuần" (chọn các thứ), kèm ngày kết thúc. Tối đa 26 buổi và trong vòng 183 ngày kể từ buổi đầu. Từng buổi vẫn phải qua kiểm tra khung giờ (không quá 180 ngày, tối đa 12 giờ).
+- Mỗi buổi là một dòng `bookings` có chung `series_id`, nên ràng buộc chống trùng giờ vẫn áp dụng cho từng buổi.
+- Trước khi ghi, hệ thống đối chiếu tất cả các buổi với lịch đã có. Có buổi trùng thì không ghi gì cả và liệt kê từng buổi trùng (giờ, nội dung, người đã đặt). Người đặt chọn "Bỏ qua buổi trùng, đặt N buổi còn lại" hoặc không đặt.
+- Các buổi còn lại được ghi bằng một câu lệnh `INSERT` nên có hoặc ghi hết, hoặc không ghi buổi nào. Nếu ngay lúc đó có người chen vào một buổi, cả lượt bị từ chối với thông báo trùng giờ và người đặt thử lại.
+- Khi hủy một buổi thuộc chuỗi, người đặt chọn "Chỉ hủy buổi này" hoặc "Hủy buổi này và các buổi sau". Các buổi đã qua không bị đụng tới.
+
+**Lưới giờ**
+- Tab "Lưới giờ" hiện các khung từ 06:00 đến 22:00. Chế độ "Ngày" có mỗi cột là một phòng hoặc xe. Chế độ "Tuần" có mỗi cột là một ngày của phòng hoặc xe được chọn. Chọn phòng họp hay xe bằng nút chuyển.
+- Bấm vào ô trống để mở form đặt lịch, giờ bắt đầu điền sẵn theo giờ vừa bấm. Bấm vào khối lịch để xem chi tiết hoặc hủy.
+- Trên điện thoại (390px) mỗi cột rộng cố định, lưới cuộn ngang bên trong khung, cột giờ luôn ghim bên trái và trang không bị tràn ngang.
+
+**Đơn xe bị trả lại: sửa lịch xe** (`rescheduleVehicleBooking`)
+- Khi đơn xe bị trả lại, tab "Lịch của tôi" có nút "Sửa lịch xe" để đổi giờ, số người và nơi đến. Hệ thống cập nhật luôn dòng lịch đang giữ chỗ và biểu mẫu của đơn trong cùng một giao dịch. Xe đã có người đặt ở giờ mới thì CSDL từ chối và lịch cũ vẫn được giữ nguyên. Khung giờ cũ được nhả ngay khi đổi thành công.
+- Khi gửi hoặc gửi lại đơn, `beforeSubmitValidate` đối chiếu xe, thời gian, nơi đến và số người trong đơn với lịch đang giữ. Nếu người đặt sửa trực tiếp các trường này trên đơn, hệ thống chặn và hướng dẫn dùng "Sửa lịch xe". Nhờ vậy nội dung được duyệt luôn khớp khung giờ thực sự được giữ.
+- Muốn đổi xe khi đơn bị trả lại thì hủy lịch rồi đặt lại. Sau khi đơn được duyệt, Quản lý hành chính đổi xe được lúc lập lệnh điều xe.
+
+**Lệnh điều xe và nhật trình** (`dispatchVehicle`, `logTrip`)
+- Tab "Điều xe & nhật trình" liệt kê các chuyến xe đã duyệt trong tháng được chọn.
+- Với mỗi chuyến, Quản lý hành chính chọn xe và nhập tên, điện thoại lái xe để lập lệnh điều xe. Tên lái xe được điền sẵn theo danh mục xe.
+  - Đổi sang xe khác được nếu xe đó đủ chỗ và còn trống đúng khung giờ của lịch. Việc kiểm tra dựa vào ràng buộc chống trùng giờ.
+  - Số lệnh `LĐX-năm-số` được cấp tăng dần trong năm. Hệ thống dùng khóa `pg_advisory_xact_lock` để hai người lập lệnh cùng lúc không bị trùng số.
+  - Lập lệnh lại thì giữ nguyên số. Người dùng xe nhận thông báo.
+- Lệnh điều xe xuất PDF tại `/api/bookings/{id}/dispatch` (người đặt và hành chính xem được). Bản PDF có quốc hiệu, số lệnh, căn cứ số đơn, xe, lái xe, người dùng xe, nội dung, nơi đến, thời gian, bảng nhật trình và chỗ ký của người sử dụng xe, lái xe, người điều xe. Chuyến đã ghi nhật trình thì bảng được điền sẵn số liệu.
+- Sau chuyến, người dùng xe hoặc hành chính bấm "Ghi nhật trình" để nhập số km đi/về, giờ đi/về thực tế, tiền nhiên liệu và phí cầu đường (số nguyên đồng, nhập bằng `MoneyInput`). Hệ thống kiểm tra (`tripLogError`, có kiểm thử đơn vị):
+  - số km về phải lớn hơn hoặc bằng số km đi;
+  - một chuyến không quá 5.000 km;
+  - giờ về phải sau giờ đi và không ở tương lai;
+  - giờ đi không lệch quá 1 ngày so với lịch.
+- Đã ghi nhật trình thì không sửa lệnh điều xe được nữa. Nhật trình vẫn sửa được.
+- Báo cáo sử dụng xe theo tháng (theo giờ đi thực tế) cho từng xe: số chuyến, tổng km, thời gian chạy, nhiên liệu, cầu đường và tổng chi phí.
 
 ## 2. Tài sản và bàn giao (`src/modules/assets`)
 
@@ -77,14 +113,20 @@ Phân hệ này thay ba việc mà văn phòng công ty thường làm bằng s�
 ## Dữ liệu demo (`--demo`)
 - Phòng Hành chính - Quản trị (`PB_HC`) và người dùng `hanhchinh@omniflow.local` (Phan Thị Mai, Quản lý hành chính, trưởng phòng PB_HC).
 - Loại đơn `VEHICLE`.
-- 3 phòng họp, 2 xe và 3 lịch họp mẫu.
+- 3 phòng họp, 2 xe, lịch "Họp giao ban tuần" lặp 4 tuần và 2 lịch họp mẫu khác.
+- 1 chuyến xe 3 ngày trước đã có lệnh điều xe `LĐX-năm-0001` và nhật trình (88 km), để báo cáo tháng có số liệu.
 - 1 đơn mua sắm `ASSET_BUY` ở trạng thái đã duyệt, được tạo trực tiếp trong CSDL (không đi qua engine nên không có lượt duyệt): 2 laptop và 2 màn hình. Từ đơn này đã ghi tăng 1 laptop (TSCĐ) và 1 màn hình (CCDC); 1 laptop và 1 màn hình còn ở tab "Chờ ghi tăng".
 - 3 tài sản khác: máy photocopy (TSCĐ), máy chiếu và bàn họp (CCDC).
 - 1 biên bản bàn giao màn hình từ Võ Hoàng Nam cho Hồ Minh Tú đang chờ hai bên ký (PIN demo `123456`).
 - Hồ sơ `05.IT` gồm 1 văn bản đến (báo giá) và đơn mua sắm trên; hồ sơ `01.HC` đang trống.
 
 ## Kiểm thử
-- Kiểm thử đơn vị: `bookings.service.test.ts`, `assets.service.test.ts`, `records.service.test.ts`.
+- Kiểm thử đơn vị: `bookings.service.test.ts` (sinh buổi lặp, giới hạn 26 buổi/183 ngày, vị trí khối trên lưới giờ, kiểm tra nhật trình, khoảng tháng), `assets.service.test.ts`, `records.service.test.ts`, và một ca mới trong `approvals.service.test.ts` (người duyệt duy nhất chưa có quản lý thì chuyển lên Tổng giám đốc).
+- E2E `scripts/e2e/v4-bookings.spec.ts`:
+  - B1: đặt lặp hằng tuần có một buổi trùng, hệ thống báo trước rồi bỏ qua buổi trùng, ràng buộc chống trùng vẫn chặn, vượt 26 buổi bị từ chối, xe không đặt lặp được, hủy "buổi này và các buổi sau";
+  - B2: đơn xe bị trả lại, sửa trực tiếp trên đơn bị chặn, "Sửa lịch xe" vào giờ đã có người đặt bị từ chối, dời giờ thành công thì nhả giờ cũ, gửi lại, duyệt, lập lệnh có đổi xe, xem PDF và kiểm tra quyền, ghi nhật trình với dữ liệu sai rồi dữ liệu đúng, báo cáo tháng;
+  - B3: quản lý hành chính đặt xe thì đơn chuyển lên Tổng giám đốc và không tự duyệt được;
+  - B4: lưới giờ trên màn 390px.
 - E2E `scripts/e2e/v3-office.spec.ts` gồm 4 kịch bản:
   - đặt phòng, đặt trùng, vượt sức chứa, hủy;
   - đặt xe → đơn `VEHICLE` → duyệt / từ chối;
@@ -92,7 +134,8 @@ Phân hệ này thay ba việc mà văn phòng công ty thường làm bằng s�
   - lập hồ sơ, đưa văn bản, kết thúc, nộp lưu, in mục lục, kiểm tra quyền.
 
 ## Chưa làm
-- Chưa có lịch dạng lưới giờ, chưa có lịch đặt lặp lại (họp giao ban hằng tuần), chưa có lệnh điều xe hay nhật trình xe.
+- Lịch lặp chưa sửa hàng loạt được (đổi giờ hay đổi phòng cho cả chuỗi): hiện phải hủy các buổi sau rồi đặt chuỗi mới. Chưa có lặp theo tháng.
+- Lái xe chưa là tài khoản: lái xe không tự ghi nhật trình trên điện thoại được, người dùng xe hoặc hành chính ghi thay. Chưa có định mức nhiên liệu theo xe, chưa có lịch bảo dưỡng hay đăng kiểm, chưa xuất báo cáo xe ra Excel.
+- Lưới giờ chưa kéo thả để đặt hay dời lịch.
 - Chưa tính khấu hao TSCĐ, chưa có kiểm kê định kỳ, chưa có quy trình thanh lý qua hội đồng (hiện chỉ ghi trạng thái kèm căn cứ).
 - Chưa có Biên bản giao nhận hồ sơ khi nộp lưu, chưa có Mục lục hồ sơ của phông lưu trữ, chưa có quy trình tiêu hủy tài liệu hết hạn.
-- Đơn xe bị trả lại để sửa vẫn giữ khung giờ ban đầu. Đổi giờ thì người đặt hủy lịch rồi đặt lại.

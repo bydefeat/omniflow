@@ -21,4 +21,17 @@ export const BOOKING_LIMITS = {
   VEHICLE: { maxHours: 24 * 7 },
   horizonDays: 180,
   graceMinutes: 5,
+  series: { maxOccurrences: 26, maxDays: 183 },
+  trip: { maxKm: 5000 },
 } as const;
+
+export const GRID_HOURS = { from: 6, to: 22 } as const;
+
+export const REPEAT_FREQUENCIES = {
+  DAILY: "Hằng ngày",
+  WEEKLY: "Hằng tuần",
+} as const;
+
+export const WEEKDAY_LABELS = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"] as const;
+
+export const DISPATCH_PREFIX = "LĐX";

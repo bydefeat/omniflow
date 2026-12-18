@@ -1,16 +1,18 @@
 "use client";
 
-import { CarOutlined, LeftOutlined, PlusOutlined, RightOutlined, TeamOutlined } from "@ant-design/icons";
+import { CarOutlined, FilePdfOutlined, LeftOutlined, PlusOutlined, RightOutlined, TeamOutlined } from "@ant-design/icons";
 import {
   App,
   Button,
   Card,
+  Checkbox,
   DatePicker,
   Descriptions,
   Form,
   Input,
   InputNumber,
   Modal,
+  Radio,
   Select,
   Space,
   Switch,
@@ -28,11 +30,20 @@ import { useState } from "react";
 import { PageHeader } from "@/shared/components/ui/page-header";
 import { formatDate, formatDateTime } from "@/shared/libs/format.lib";
 
-import { cancelBooking, createBooking, saveResource } from "../bookings.action";
-import { BOOKING_STATUS_META, RESOURCE_KIND_META, type ResourceKind } from "../bookings.constant";
-import type { BookingRow, ResourceRow } from "../bookings.query";
-import { addDays, bookingDays, weekDays } from "../bookings.service";
+import { cancelBooking, createBooking, createBookingSeries, rescheduleVehicleBooking, saveResource } from "../bookings.action";
+import {
+  BOOKING_LIMITS,
+  BOOKING_STATUS_META,
+  REPEAT_FREQUENCIES,
+  RESOURCE_KIND_META,
+  type ResourceKind,
+  WEEKDAY_LABELS,
+} from "../bookings.constant";
+import type { BookingRow, ResourceRow, TripRow, VehicleReportRow } from "../bookings.query";
+import { addDays, bookingDays, weekDays, weekdayIndex } from "../bookings.service";
 import type { ResourceInput } from "../bookings.validation";
+import { BookingsGrid } from "./bookings-grid";
+import { dispatchPdfHref, TripLogModal, VehicleTrips } from "./vehicle-trips";
 
 type Props = {
   week: string;
@@ -42,6 +53,10 @@ type Props = {
   resources: ResourceRow[];
   bookings: BookingRow[];
   mine: BookingRow[];
+  tab?: string;
+  month: string;
+  trips: TripRow[];
+  report: VehicleReportRow[];
 };
 
 type BookingValues = {
@@ -51,9 +66,15 @@ type BookingValues = {
   attendees: number;
   destination?: string;
   note?: string;
+  repeat?: boolean;
+  frequency?: keyof typeof REPEAT_FREQUENCIES;
+  weekdays?: number[];
+  until?: Dayjs;
 };
 
-const WEEKDAY = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];
+type RescheduleValues = { range: [Dayjs, Dayjs]; attendees: number; destination: string };
+
+const WEEKDAY = WEEKDAY_LABELS;
 const hhmm = (value: Date | string) => formatDateTime(value).slice(11);
 
 function BookingChip({ row, day, onOpen }: { row: BookingRow; day: string; onOpen: (row: BookingRow) => void }) {
@@ -75,9 +96,13 @@ function BookingChip({ row, day, onOpen }: { row: BookingRow; day: string; onOpe
   );
 }
 
-export function BookingsBoard({ week, today, viewerId, manager, resources, bookings, mine }: Props) {
+export function BookingsBoard({ week, today, viewerId, manager, resources, bookings, mine, tab, month, trips, report }: Props) {
   const router = useRouter();
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
+  const [rescheduleForm] = Form.useForm<RescheduleValues>();
+  const [rescheduling, setRescheduling] = useState<BookingRow | null>(null);
+  const [logging, setLogging] = useState<BookingRow | null>(null);
+  const [scope, setScope] = useState<"ONE" | "FOLLOWING">("ONE");
   const [form] = Form.useForm<BookingValues>();
   const [resourceForm] = Form.useForm<ResourceInput>();
   const [bookingOpen, setBookingOpen] = useState(false);
@@ -89,19 +114,78 @@ export function BookingsBoard({ week, today, viewerId, manager, resources, booki
   const activeResources = resources.filter((r) => r.active);
   const selectedId = Form.useWatch("resourceId", form);
   const selected = resources.find((r) => r.id === selectedId);
+  const repeat = Form.useWatch("repeat", form);
+  const frequency = Form.useWatch("frequency", form);
 
   function go(target: string) {
     router.push(`/workspace/bookings?week=${target}`);
   }
 
-  function openBooking(resourceId?: string, day?: string) {
+  function openBooking(resourceId?: string, day?: string, hour = 9) {
     form.resetFields();
-    const start = day ? dayjs(`${day}T09:00`) : dayjs().add(1, "hour").startOf("hour");
-    form.setFieldsValue({ resourceId, range: [start, start.add(1, "hour")], attendees: 1 });
+    const start = day ? dayjs(`${day}T${String(hour).padStart(2, "0")}:00`) : dayjs().add(1, "hour").startOf("hour");
+    form.setFieldsValue({
+      resourceId,
+      range: [start, start.add(1, "hour")],
+      attendees: 1,
+      frequency: "WEEKLY",
+      weekdays: [weekdayIndex(start.format("YYYY-MM-DD"))],
+      until: start.add(4, "week"),
+    });
     setBookingOpen(true);
   }
 
+  function booked(text: string) {
+    message.success(text);
+    setBookingOpen(false);
+    router.refresh();
+  }
+
+  async function submitSeries(values: BookingValues, skipConflicts: boolean): Promise<void> {
+    setBusy(true);
+    const [result, error] = await createBookingSeries({
+      resourceId: values.resourceId,
+      title: values.title,
+      startsAt: values.range[0].toISOString(),
+      endsAt: values.range[1].toISOString(),
+      attendees: values.attendees,
+      note: values.note,
+      frequency: values.frequency ?? "WEEKLY",
+      weekdays: values.weekdays ?? [],
+      until: values.until!.format("YYYY-MM-DD"),
+      skipConflicts,
+    });
+    setBusy(false);
+    if (error) {
+      message.error(error.message);
+      return;
+    }
+    if (result.status === "CREATED") {
+      booked(`Đã đặt ${result.created}/${result.total} buổi${result.conflicts.length ? `, bỏ qua ${result.conflicts.length} buổi trùng lịch` : ""}`);
+      return;
+    }
+    const free = result.total - result.conflicts.length;
+    modal.confirm({
+      title: `${result.conflicts.length}/${result.total} buổi trùng lịch đã có`,
+      width: 560,
+      content: (
+        <ul className="mt-2 max-h-64 list-disc overflow-y-auto pl-5" data-testid="series-conflicts">
+          {result.conflicts.map((c) => (
+            <li key={c.startsAt}>
+              {formatDateTime(c.startsAt)}–{hhmm(c.endsAt)}: {c.title} ({c.userName})
+            </li>
+          ))}
+        </ul>
+      ),
+      okText: free > 0 ? `Bỏ qua buổi trùng, đặt ${free} buổi còn lại` : "Đóng",
+      okButtonProps: { disabled: free === 0 },
+      cancelText: "Không đặt, để tôi chọn lại",
+      onOk: () => submitSeries(values, true),
+    });
+  }
+
   async function submitBooking(values: BookingValues) {
+    if (values.repeat && selected?.kind === "ROOM") return submitSeries(values, false);
     setBusy(true);
     const [result, error] = await createBooking({
       resourceId: values.resourceId,
@@ -114,20 +198,49 @@ export function BookingsBoard({ week, today, viewerId, manager, resources, booki
     });
     setBusy(false);
     if (error) return message.error(error.message);
-    message.success(result.status === "PENDING" ? "Đã gửi đề nghị sử dụng xe, chờ hành chính duyệt" : "Đã đặt phòng họp");
-    setBookingOpen(false);
-    router.refresh();
+    booked(result.status === "PENDING" ? "Đã gửi đề nghị sử dụng xe, chờ hành chính duyệt" : "Đã đặt phòng họp");
   }
 
   async function cancel() {
     if (!detail) return;
     setBusy(true);
-    const [, error] = await cancelBooking({ id: detail.id, reason });
+    const [result, error] = await cancelBooking({ id: detail.id, reason, scope: detail.seriesId ? scope : "ONE" });
     setBusy(false);
     if (error) return message.error(error.message);
-    message.success("Đã hủy lịch");
+    message.success(result.cancelled > 1 ? `Đã hủy ${result.cancelled} buổi` : "Đã hủy lịch");
+    closeDetail();
+    router.refresh();
+  }
+
+  function closeDetail() {
     setDetail(null);
     setReason("");
+    setScope("ONE");
+  }
+
+  function openReschedule(row: BookingRow) {
+    rescheduleForm.setFieldsValue({
+      range: [dayjs(row.startsAt), dayjs(row.endsAt)],
+      attendees: row.attendees,
+      destination: row.destination ?? "",
+    });
+    setRescheduling(row);
+  }
+
+  async function submitReschedule(values: RescheduleValues) {
+    if (!rescheduling) return;
+    setBusy(true);
+    const [, error] = await rescheduleVehicleBooking({
+      id: rescheduling.id,
+      startsAt: values.range[0].toISOString(),
+      endsAt: values.range[1].toISOString(),
+      attendees: values.attendees,
+      destination: values.destination,
+    });
+    setBusy(false);
+    if (error) return message.error(error.message);
+    message.success("Đã đổi lịch xe và cập nhật đơn. Mở đơn để gửi lại");
+    setRescheduling(null);
     router.refresh();
   }
 
@@ -222,13 +335,31 @@ export function BookingsBoard({ week, today, viewerId, manager, resources, booki
     },
     {
       key: "actions",
-      width: 90,
-      render: (_: unknown, row: BookingRow) =>
-        canCancel(row) && (
-          <Button size="small" type="link" danger onClick={() => setDetail(row)}>
-            Hủy
-          </Button>
-        ),
+      width: 200,
+      render: (_: unknown, row: BookingRow) => (
+        <Space size={0} wrap>
+          {row.status === "PENDING" && row.requestStatus === "RETURNED" && (
+            <Button size="small" type="link" onClick={() => openReschedule(row)}>
+              Sửa lịch xe
+            </Button>
+          )}
+          {row.tripCode && row.status === "CONFIRMED" && (
+            <a href={dispatchPdfHref(row.id)} target="_blank" rel="noreferrer" className="px-2 text-xs">
+              <FilePdfOutlined /> {row.tripCode}
+            </a>
+          )}
+          {row.tripCode && row.status === "CONFIRMED" && new Date(row.startsAt) <= new Date() && (
+            <Button size="small" type="link" onClick={() => setLogging(row)}>
+              {row.tripLoggedAt ? "Sửa nhật trình" : "Ghi nhật trình"}
+            </Button>
+          )}
+          {canCancel(row) && (
+            <Button size="small" type="link" danger onClick={() => setDetail(row)}>
+              Hủy
+            </Button>
+          )}
+        </Space>
+      ),
     },
   ];
 
@@ -254,6 +385,7 @@ export function BookingsBoard({ week, today, viewerId, manager, resources, booki
         }
       />
       <Tabs
+        defaultActiveKey={tab}
         items={[
           {
             key: "week",
@@ -285,6 +417,31 @@ export function BookingsBoard({ week, today, viewerId, manager, resources, booki
             ),
           },
           {
+            key: "grid",
+            label: "Lưới giờ",
+            children: (
+              <Card>
+                <div className="mb-3 flex flex-wrap items-center gap-2">
+                  <Button icon={<LeftOutlined />} onClick={() => go(addDays(week, -7))} aria-label="Tuần trước" />
+                  <Button onClick={() => go(today)}>Tuần này</Button>
+                  <Button icon={<RightOutlined />} onClick={() => go(addDays(week, 7))} aria-label="Tuần sau" />
+                  <Typography.Text strong>
+                    Tuần {formatDate(days[0]).slice(0, 5)} – {formatDate(days[6])}
+                  </Typography.Text>
+                </div>
+                <BookingsGrid
+                  key={week}
+                  days={days}
+                  today={today}
+                  resources={activeResources}
+                  bookings={bookings}
+                  onOpen={setDetail}
+                  onCreate={(resourceId, day, hour) => openBooking(resourceId, day, hour)}
+                />
+              </Card>
+            ),
+          },
+          {
             key: "mine",
             label: `Lịch của tôi (${mine.filter((m) => m.status !== "CANCELLED").length})`,
             children: (
@@ -295,6 +452,11 @@ export function BookingsBoard({ week, today, viewerId, manager, resources, booki
           },
           ...(manager
             ? [
+                {
+                  key: "trips",
+                  label: "Điều xe & nhật trình",
+                  children: <VehicleTrips month={month} week={week} trips={trips} report={report} vehicles={resources.filter((r) => r.kind === "VEHICLE")} />,
+                },
                 {
                   key: "resources",
                   label: "Danh mục phòng & xe",
@@ -354,6 +516,35 @@ export function BookingsBoard({ week, today, viewerId, manager, resources, booki
               <Input maxLength={300} />
             </Form.Item>
           )}
+          {selected?.kind === "ROOM" && (
+            <Form.Item name="repeat" valuePropName="checked" className="!mb-2">
+              <Checkbox>Lặp lại (họp định kỳ)</Checkbox>
+            </Form.Item>
+          )}
+          {selected?.kind === "ROOM" && repeat && (
+            <div className="mb-4 rounded border border-gray-200 p-3">
+              <Form.Item name="frequency" label="Tần suất" className="!mb-2">
+                <Radio.Group
+                  optionType="button"
+                  options={Object.entries(REPEAT_FREQUENCIES).map(([value, label]) => ({ value, label }))}
+                />
+              </Form.Item>
+              {frequency === "WEEKLY" && (
+                <Form.Item name="weekdays" label="Vào các thứ" className="!mb-2" rules={[{ required: true, type: "array", min: 1, message: "Chọn ít nhất một thứ" }]}>
+                  <Checkbox.Group options={WEEKDAY.map((label, value) => ({ label, value }))} />
+                </Form.Item>
+              )}
+              <Form.Item
+                name="until"
+                label="Đến hết ngày"
+                className="!mb-0"
+                extra={`Tối đa ${BOOKING_LIMITS.series.maxOccurrences} buổi, trong vòng 6 tháng. Buổi nào trùng lịch, hệ thống sẽ hỏi trước khi đặt.`}
+                rules={[{ required: true, message: "Chọn ngày kết thúc" }]}
+              >
+                <DatePicker format="DD/MM/YYYY" className="w-full" disabledDate={(d) => d.isBefore(dayjs().startOf("day"))} />
+              </Form.Item>
+            </div>
+          )}
           <Form.Item name="note" label="Ghi chú">
             <Input.TextArea rows={2} maxLength={1000} />
           </Form.Item>
@@ -363,10 +554,7 @@ export function BookingsBoard({ week, today, viewerId, manager, resources, booki
       <Modal
         title="Chi tiết lịch đặt"
         open={Boolean(detail)}
-        onCancel={() => {
-          setDetail(null);
-          setReason("");
-        }}
+        onCancel={closeDetail}
         footer={
           detail && canCancel(detail) ? (
             <Button danger loading={busy} disabled={reason.trim().length < 3} onClick={cancel}>
@@ -387,6 +575,16 @@ export function BookingsBoard({ week, today, viewerId, manager, resources, booki
                 {formatDateTime(detail.startsAt)} → {formatDateTime(detail.endsAt)}
               </Descriptions.Item>
               <Descriptions.Item label="Người đặt">{detail.userName}</Descriptions.Item>
+              {detail.seriesId && <Descriptions.Item label="Lặp lại">Buổi thuộc lịch họp định kỳ</Descriptions.Item>}
+              {detail.tripCode && (
+                <Descriptions.Item label="Lệnh điều xe">
+                  <a href={dispatchPdfHref(detail.id)} target="_blank" rel="noreferrer">
+                    {detail.tripCode}
+                  </a>{" "}
+                  · Lái xe {detail.driverName}
+                  {detail.driverPhone ? ` (${detail.driverPhone})` : ""}
+                </Descriptions.Item>
+              )}
               <Descriptions.Item label="Số người">{detail.attendees}</Descriptions.Item>
               {detail.destination && <Descriptions.Item label="Nơi đến">{detail.destination}</Descriptions.Item>}
               {detail.note && <Descriptions.Item label="Ghi chú">{detail.note}</Descriptions.Item>}
@@ -397,6 +595,17 @@ export function BookingsBoard({ week, today, viewerId, manager, resources, booki
                 )}
               </Descriptions.Item>
             </Descriptions>
+            {canCancel(detail) && detail.seriesId && (
+              <Radio.Group
+                className="mt-4"
+                value={scope}
+                onChange={(e) => setScope(e.target.value)}
+                options={[
+                  { value: "ONE", label: "Chỉ hủy buổi này" },
+                  { value: "FOLLOWING", label: "Hủy buổi này và các buổi sau" },
+                ]}
+              />
+            )}
             {canCancel(detail) && (
               <Input
                 className="mt-4"
@@ -452,6 +661,40 @@ export function BookingsBoard({ week, today, viewerId, manager, resources, booki
           </Form.Item>
         </Form>
       </Modal>
+
+      <Modal
+        title="Sửa lịch xe"
+        open={Boolean(rescheduling)}
+        onCancel={() => setRescheduling(null)}
+        onOk={() => rescheduleForm.submit()}
+        okText="Lưu lịch mới"
+        cancelText="Đóng"
+        confirmLoading={busy}
+      >
+        <Typography.Paragraph type="secondary">
+          Đề nghị đang bị trả lại để sửa. Đổi giờ ở đây thì khung giờ đang giữ chuyển sang giờ mới (nếu xe còn trống) và đơn được cập nhật theo; sau đó mở đơn
+          để gửi lại.
+        </Typography.Paragraph>
+        <Form<RescheduleValues> form={rescheduleForm} layout="vertical" requiredMark={false} onFinish={submitReschedule}>
+          <Form.Item name="range" label="Thời gian" rules={[{ required: true, message: "Vui lòng chọn thời gian" }]}>
+            <DatePicker.RangePicker
+              showTime={{ format: "HH:mm", minuteStep: 15 }}
+              format="DD/MM/YYYY HH:mm"
+              className="w-full"
+              disabledDate={(d) => d.isBefore(dayjs().startOf("day"))}
+            />
+          </Form.Item>
+          <Form.Item name="attendees" label="Số người đi" rules={[{ required: true, message: "Nhập số người" }]}>
+            <InputNumber min={1} max={500} className="w-full" />
+          </Form.Item>
+          <Form.Item name="destination" label="Nơi đến" rules={[{ required: true, whitespace: true, message: "Nhập nơi đến" }]}>
+            <Input maxLength={300} />
+          </Form.Item>
+        </Form>
+        {rescheduling?.requestId && <Link href={`/workspace/requests/${rescheduling.requestId}`}>Mở đơn {rescheduling.requestCode}</Link>}
+      </Modal>
+
+      <TripLogModal booking={logging} onClose={() => setLogging(null)} />
     </>
   );
 }

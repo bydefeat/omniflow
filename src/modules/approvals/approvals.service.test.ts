@@ -144,6 +144,14 @@ describe("buildRoute", () => {
       reasons: { "Kế toán kiểm tra": /chuyển lên quản lý trực tiếp TP/ },
     },
     {
+      name: "người duyệt duy nhất chưa có quản lý thì chuyển lên Tổng giám đốc",
+      steps: [step(1, "Hành chính duyệt điều xe", [requester])],
+      facts: facts(),
+      context: { requester: { id: requester.id, name: requester.name, manager: null } },
+      applies: [["Hành chính duyệt điều xe", true]],
+      reasons: { "Hành chính duyệt điều xe": /chuyển lên Tổng giám đốc CEO/ },
+    },
+    {
       name: "người làm đơn nằm trong nhóm thì bị loại khỏi nhóm",
       steps: [step(1, "Kế toán kiểm tra", [requester, acc1])],
       facts: facts(),

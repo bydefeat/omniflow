@@ -50,3 +50,74 @@ export function bookingDays(startsAt: Date, endsAt: Date, days: string[]) {
     return startsAt.getTime() < from + DAY_MS && endsAt.getTime() > from;
   });
 }
+
+export function weekdayIndex(day: string) {
+  return (new Date(`${day}T12:00:00Z`).getUTCDay() + 6) % 7;
+}
+
+export type Occurrence = { startsAt: Date; endsAt: Date };
+
+export function seriesOccurrences(input: {
+  startsAt: Date;
+  endsAt: Date;
+  frequency: "DAILY" | "WEEKLY";
+  weekdays: number[];
+  until: string;
+}): { occurrences: Occurrence[]; error: string | null } {
+  const first = vnDate(input.startsAt);
+  const lastAllowed = addDays(first, BOOKING_LIMITS.series.maxDays);
+  if (input.until < first) return { occurrences: [], error: "Ngày kết thúc lặp phải từ ngày bắt đầu trở đi" };
+  if (input.until > lastAllowed) return { occurrences: [], error: `Lịch lặp kéo dài tối đa ${BOOKING_LIMITS.series.maxDays} ngày` };
+  if (input.frequency === "WEEKLY" && input.weekdays.length === 0) return { occurrences: [], error: "Chọn ít nhất một thứ trong tuần" };
+  const occurrences: Occurrence[] = [];
+  for (let offset = 0, day = first; day <= input.until; offset++, day = addDays(first, offset)) {
+    if (input.frequency === "WEEKLY" && !input.weekdays.includes(weekdayIndex(day))) continue;
+    if (occurrences.length === BOOKING_LIMITS.series.maxOccurrences) {
+      return { occurrences: [], error: `Lịch lặp tối đa ${BOOKING_LIMITS.series.maxOccurrences} buổi, hãy rút ngắn ngày kết thúc` };
+    }
+    const shift = offset * DAY_MS;
+    occurrences.push({ startsAt: new Date(input.startsAt.getTime() + shift), endsAt: new Date(input.endsAt.getTime() + shift) });
+  }
+  if (occurrences.length === 0) return { occurrences, error: "Không có buổi nào khớp các thứ đã chọn" };
+  return { occurrences, error: null };
+}
+
+export function gridBlock(startsAt: Date, endsAt: Date, day: string, fromHour: number, toHour: number) {
+  const base = vnStartOfDay(day).getTime();
+  const from = base + fromHour * 3_600_000;
+  const to = base + toHour * 3_600_000;
+  const start = Math.max(startsAt.getTime(), from);
+  const end = Math.min(endsAt.getTime(), to);
+  if (end <= start) return null;
+  const span = to - from;
+  return { top: ((start - from) / span) * 100, height: ((end - start) / span) * 100 };
+}
+
+export function tripLogError(input: {
+  odometerStart: number;
+  odometerEnd: number;
+  actualStart: Date;
+  actualEnd: Date;
+  bookingStart: Date;
+  now?: Date;
+}) {
+  const now = input.now ?? new Date();
+  if (input.odometerEnd < input.odometerStart) return "Số km khi về phải lớn hơn hoặc bằng số km khi đi";
+  if (input.odometerEnd - input.odometerStart > BOOKING_LIMITS.trip.maxKm) {
+    return `Quãng đường một chuyến vượt ${BOOKING_LIMITS.trip.maxKm.toLocaleString("vi-VN")} km, vui lòng kiểm tra lại số công-tơ-mét`;
+  }
+  if (input.actualEnd <= input.actualStart) return "Giờ về phải sau giờ đi";
+  if (input.actualEnd.getTime() > now.getTime() + BOOKING_LIMITS.graceMinutes * 60_000) return "Chưa thể ghi giờ về ở tương lai";
+  if (input.actualStart.getTime() < input.bookingStart.getTime() - DAY_MS) return "Giờ đi thực tế lệch quá 1 ngày so với lịch đặt";
+  return null;
+}
+
+export function monthBounds(month: string) {
+  const [year, m] = month.split("-").map(Number);
+  const next = m === 12 ? `${year + 1}-01` : `${year}-${String(m + 1).padStart(2, "0")}`;
+  return { from: vnStartOfDay(`${month}-01`), to: vnStartOfDay(`${next}-01`) };
+}
+
+export function parseMonthParam(value: unknown, now = new Date()) {
+  return typeof value === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(value) ? value : vnDate(now).slice(0, 7);
+}
