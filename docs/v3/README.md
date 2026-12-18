@@ -42,10 +42,17 @@ Tài khoản mới: `hanhchinh@omniflow.local` (Quản lý hành chính).
 - Migration `drizzle/0015_nghiep_vu_v3.sql` chỉ thêm bảng và cột. Nó bật `btree_gist` và `unaccent`, thêm ràng buộc chống đặt trùng phòng và xe, và điền `output_document_kind` cho các loại đơn có sẵn.
 - Nhắc hạn (`scripts/sla-reminders.ts`) chạy theo lịch, mỗi việc nhắc tối đa một lần mỗi ngày.
 
+## Bổ sung sau v3 (tài chính)
+
+- **Định khoản Nợ/Có trên phiếu chi** theo chế độ kế toán đã chốt (TT 99/2025 hoặc TT 133/2016), mặc định theo loại nghiệp vụ và người nhận, kế toán sửa được đến trước chữ ký đầu tiên, in ở ô Nợ/Có Mẫu 02-TT. Chi tiết và căn cứ: [../PHAP-LY-TAI-CHINH.md](../PHAP-LY-TAI-CHINH.md) mục 6.
+- **Ký phiếu chi bằng PIN chứng thư số** như ký văn bản; người chưa có chứng thư xác nhận bằng mật khẩu, phiếu ghi rõ cách xác nhận.
+- **Kế toán hoặc người duyệt xác nhận biên bản nghiệm thu** do người đề nghị tự tải lên trước khi lập phiếu chi ([lien-thong.md](lien-thong.md) mục 2).
+- Bảng hạng mục: ô thuế suất mở bằng một lần bấm, gõ tên hạng mục không mất con trỏ (trước đây mỗi lần gõ, cả dòng bị dựng lại).
+
 ## Chưa làm
 
 - Nghỉ nửa ngày; thâm niên chưa trừ thời gian nghỉ không lương dài.
 - Đặt lịch lặp, lệnh điều xe và nhật ký hành trình.
 - Khấu hao, kiểm kê, hội đồng thanh lý tài sản.
 - Biên bản giao nhận hồ sơ khi nộp lưu, tiêu hủy hồ sơ hết hạn.
-- Ký phiếu chi dùng mật khẩu, ký văn bản dùng PIN chứng thư. Sẽ thống nhất khi có chứng thư số thật.
+- Phiếu chi mới xác nhận ô ký bằng PIN chứng thư số (người chưa có chứng thư dùng mật khẩu, có ghi rõ), chưa ký số lên nội dung phiếu; chưa có sổ cái từ định khoản phiếu chi; chưa định khoản phiếu thu.

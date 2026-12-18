@@ -270,3 +270,56 @@ export function voucherLegalBasis(form: VoucherForm, regime: FinanceSettings["ac
 }
 
 export const INVOICE_LOOKUP_URL = "https://hoadondientu.gdt.gov.vn";
+
+export type AccountingRegime = FinanceSettings["accountingRegime"];
+
+const COMMON_ACCOUNTS = {
+  "1111": "Tiền mặt – tiền Việt Nam",
+  "1121": "Tiền gửi ngân hàng – tiền Việt Nam",
+  "1331": "Thuế GTGT được khấu trừ của hàng hóa, dịch vụ",
+  "1332": "Thuế GTGT được khấu trừ của TSCĐ",
+  "141": "Tạm ứng",
+  "152": "Nguyên liệu, vật liệu",
+  "153": "Công cụ, dụng cụ",
+  "156": "Hàng hóa",
+  "211": "Tài sản cố định hữu hình",
+  "242": "Chi phí trả trước",
+  "331": "Phải trả cho người bán",
+  "334": "Phải trả người lao động",
+  "3335": "Thuế thu nhập cá nhân",
+  "3388": "Phải trả, phải nộp khác",
+  "811": "Chi phí khác",
+} as const;
+
+export const CHART_OF_ACCOUNTS: Record<AccountingRegime, Record<string, string>> = {
+  TT99: {
+    ...COMMON_ACCOUNTS,
+    "641": "Chi phí bán hàng",
+    "642": "Chi phí quản lý doanh nghiệp",
+    "6421": "Chi phí nhân viên quản lý",
+    "6422": "Chi phí vật liệu quản lý",
+    "6423": "Chi phí đồ dùng văn phòng",
+    "6424": "Chi phí khấu hao TSCĐ",
+    "6425": "Thuế, phí và lệ phí",
+    "6427": "Chi phí dịch vụ mua ngoài",
+    "6428": "Chi phí bằng tiền khác",
+  },
+  TT133: {
+    ...COMMON_ACCOUNTS,
+    "6421": "Chi phí bán hàng",
+    "6422": "Chi phí quản lý doanh nghiệp",
+  },
+};
+
+export const DEFAULT_EXPENSE_ACCOUNT: Record<AccountingRegime, string> = { TT99: "642", TT133: "6422" };
+export const MONEY_ACCOUNT_BY_METHOD = { CASH: "1111", TRANSFER: "1121" } as const;
+export const POSTING_SIDE_LABELS = { DEBIT: "Nợ", CREDIT: "Có" } as const;
+
+export type PostingLine = { side: keyof typeof POSTING_SIDE_LABELS; account: string; amount: string };
+
+export const SIGN_METHOD_LABELS = {
+  PIN: "PIN chứng thư số",
+  PASSWORD: "Mật khẩu tài khoản (chưa có chứng thư số)",
+} as const;
+
+export type SignMethod = keyof typeof SIGN_METHOD_LABELS;

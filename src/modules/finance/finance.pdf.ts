@@ -13,7 +13,7 @@ import { db } from "@/shared/libs/db.lib";
 import { formatDateTime } from "@/shared/libs/format.lib";
 import { formatVnd, readVndOnVoucher } from "@/shared/libs/money.lib";
 
-import { ORGANIZATION, REGIME_LABELS, voucherLegalBasis } from "./finance.constant";
+import { ORGANIZATION, POSTING_SIDE_LABELS, REGIME_LABELS, voucherLegalBasis } from "./finance.constant";
 import { decryptAccountForPrint } from "./finance.operations";
 import { paymentVouchers, spendingAuthorizations } from "./finance.schema";
 import { maskAccount, vnDate } from "./finance.service";
@@ -143,10 +143,16 @@ export async function renderVoucherPdf(voucherId: string, options: { printedBy: 
   w.text(`Số: ${v.code}`, RIGHT - mm(45), 10);
   w.down(16);
   w.center(vnDateWords(vnDate(v.confirmedAt ?? v.preparedAt)), mid, 11);
-  w.text("Nợ: ................", RIGHT - mm(45), 10);
-  w.down(13);
-  w.text("Có: ................", RIGHT - mm(45), 10);
-  w.down(22);
+  const postingRows = v.postings?.length
+    ? (["DEBIT", "CREDIT"] as const).flatMap((side) =>
+        v.postings!.filter((l) => l.side === side).map((l) => `${POSTING_SIDE_LABELS[side]} ${l.account}: ${formatVnd(l.amount)}`),
+      )
+    : ["Nợ: ................", "Có: ................"];
+  for (const line of postingRows) {
+    w.text(line, RIGHT - mm(45), 9);
+    w.down(12);
+  }
+  w.down(10);
 
   w.field("Họ và tên người nhận tiền:", v.payeeName);
   if (v.payeeAddress) w.field("Địa chỉ:", v.payeeAddress);
@@ -167,8 +173,8 @@ export async function renderVoucherPdf(voucherId: string, options: { printedBy: 
   w.down(16);
 
   const cols = [
-    { title: "Giám đốc", note: "(Ký, họ tên, đóng dấu)", name: row.director, at: v.directorSignedAt, auth: row.directorAuthNo, prefix: "TUQ. GIÁM ĐỐC" },
-    { title: "Kế toán trưởng", note: "(Ký, họ tên)", name: row.chief, at: v.chiefSignedAt, auth: row.chiefAuthNo, prefix: "KT. KẾ TOÁN TRƯỞNG" },
+    { title: "Giám đốc", note: "(Ký, họ tên, đóng dấu)", name: row.director, at: v.directorSignedAt, auth: row.directorAuthNo, prefix: "TUQ. GIÁM ĐỐC", method: v.directorSignMethod },
+    { title: "Kế toán trưởng", note: "(Ký, họ tên)", name: row.chief, at: v.chiefSignedAt, auth: row.chiefAuthNo, prefix: "KT. KẾ TOÁN TRƯỞNG", method: v.chiefSignMethod },
     { title: "Thủ quỹ", note: "(Ký, họ tên)", name: row.cashier, at: v.confirmedAt, auth: null, prefix: "" },
     { title: "Người lập phiếu", note: "(Ký, họ tên)", name: row.preparer, at: v.preparedAt, auth: null, prefix: "" },
     { title: "Người nhận tiền", note: "(Ký, họ tên)", name: null, at: null, auth: null, prefix: "" },
@@ -187,7 +193,7 @@ export async function renderVoucherPdf(voucherId: string, options: { printedBy: 
     w.center(c.note, cx, 8);
     w.down(14);
     if (c.name && c.at) {
-      w.center("Đã ký trên hệ thống", cx, 8);
+      w.center(c.method === "PIN" ? "Đã ký bằng chứng thư số" : c.method === "PASSWORD" ? "Đã ký (xác nhận mật khẩu)" : "Đã ký trên hệ thống", cx, 8);
       w.down(10);
       w.center(formatDateTime(c.at), cx, 8);
       if (c.auth) {

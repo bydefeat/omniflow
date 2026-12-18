@@ -31,6 +31,8 @@ Trang chi tiết đơn (của người làm đơn, người duyệt và quản t
 - Tải lên biên bản giấy đã ký (bản scan) và đánh dấu là **biên bản nghiệm thu**.
 - Bấm **Lập biên bản & trình ký số**. Hệ thống sinh PDF "Biên bản nghiệm thu hàng hóa, dịch vụ" theo thể thức NĐ 30/2020 từ các hạng mục của đề nghị thanh toán, rồi tạo hồ sơ trình ký: người nhận hàng (người làm đơn) ký trước, trưởng bộ phận ký sau. Đơn chỉ nộp được khi hồ sơ ở trạng thái **Đã ký đủ**.
 
+Biên bản giấy do người đề nghị tự đánh dấu chưa đủ để chi tiền: trước khi lập phiếu chi, **kế toán hoặc một người duyệt đơn** mở thẻ Liên thông hồ sơ (trang duyệt đơn hoặc trang tài chính của đơn) và bấm **Xác nhận đúng biên bản nghiệm thu đã ký**. Hệ thống ghi người xác nhận, thời điểm và tệp được xác nhận. Người làm đơn không tự xác nhận được; đánh dấu tệp khác thì phải xác nhận lại. Hàng chờ chi gắn nhãn "Chờ xác nhận biên bản nghiệm thu" và khóa nút lập phiếu. Biên bản ký số đủ chữ ký được coi là đã xác nhận.
+
 Cơ sở: Luật Kế toán 2015 (Điều 16 đến 19) yêu cầu mọi khoản chi phải có chứng từ chứng minh nghiệp vụ đã phát sinh. Biên bản giao nhận, nghiệm thu là chứng từ chứng minh hàng hóa, dịch vụ đã được giao đúng số lượng và chất lượng. Quy chế chi tiêu nội bộ của doanh nghiệp thường đặt biên bản này làm điều kiện thanh toán cho nhà cung cấp. Chữ ký số của đại diện bên nhận có giá trị theo Luật Giao dịch điện tử 2023. Bên giao (nhà cung cấp) ký trên bản giấy, bản này lưu kèm hồ sơ.
 
 ## 3. Văn bản đầu ra cấu hình theo loại đơn
@@ -63,6 +65,7 @@ Người ký là người duyệt bước cuối. Hệ thống tự ghi KT./TUQ.
 
 ## 5. Ghi chú triển khai
 
+- Cột thêm sau v3: `request_finance.acceptance_confirmed_attachment_id`, `acceptance_confirmed_by_id`, `acceptance_confirmed_at` (ràng buộc đủ cả ba hoặc trống cả ba). Đơn cũ đã nộp bằng biên bản tự đánh dấu cần kế toán xác nhận trước khi lập phiếu chi; không điền sẵn.
 - Các cột mới: `request_types.output_document_kind`, `requests.source_request_id`, `attachments.is_acceptance_record`, `request_finance.acceptance_envelope_id`, `request_finance.supplier_id`. Bảng mới: `suppliers`.
 - Dữ liệu cũ: các loại đơn đã có trong CSDL có `output_document_kind = null`, nên sẽ không sinh văn bản. Cần chạy cập nhật một lần trong migration:
 

@@ -2,12 +2,15 @@
 
 import { headers } from "next/headers";
 
+import { hasActivePersonalCertificate } from "@/modules/signatures/signatures.query";
+import { verifySignerPin } from "@/modules/signatures/signatures.service";
 import { ActionError, authedProcedure } from "@/shared/libs/action.lib";
 import { auth } from "@/shared/libs/auth.lib";
 import { db } from "@/shared/libs/db.lib";
 
 import { type Actor, loadActor, type Tx } from "./finance.ledger";
-import { createLinkedDraft, markAcceptanceFile, startAcceptanceSigning } from "./finance.links";
+import type { SignMethod } from "./finance.constant";
+import { confirmAcceptanceFile, createLinkedDraft, markAcceptanceFile, startAcceptanceSigning } from "./finance.links";
 import {
   acknowledgeReceipt,
   addInvoice,
@@ -29,6 +32,7 @@ import {
   saveTypeSettings,
   setBudgetPlan,
   signVoucher,
+  updateVoucherPostings,
   verifyInvoice,
   voidVoucher,
 } from "./finance.operations";
@@ -56,6 +60,7 @@ import {
   voidVoucherInput,
   voucherIdInput,
   voucherInput,
+  voucherPostingsInput,
 } from "./finance.validation";
 
 async function withActor<T>(userId: string, fn: (tx: Tx, actor: Actor) => Promise<T>) {
@@ -68,6 +73,17 @@ async function requirePassword(password: string) {
   } catch {
     throw new ActionError("FORBIDDEN", "Mật khẩu không đúng hoặc phiên đăng nhập đã quá lâu, hãy đăng nhập lại để ký");
   }
+}
+
+async function confirmSigner(userId: string, input: { pin?: string; password?: string }): Promise<SignMethod> {
+  if (await hasActivePersonalCertificate(userId)) {
+    if (!input.pin) throw new ActionError("UNPROCESSABLE_CONTENT", "Bạn đã có chứng thư số: nhập mã PIN chứng thư số để ký");
+    await verifySignerPin(userId, input.pin);
+    return "PIN";
+  }
+  if (!input.password) throw new ActionError("UNPROCESSABLE_CONTENT", "Bạn chưa có chứng thư số: nhập lại mật khẩu tài khoản để ký");
+  await requirePassword(input.password);
+  return "PASSWORD";
 }
 
 export const saveFinanceDetailsAction = authedProcedure
@@ -107,9 +123,19 @@ export const signVoucherAction = authedProcedure
   .createServerAction()
   .input(signVoucherInput)
   .handler(async ({ input, ctx }) => {
-    await requirePassword(input.password);
-    await withActor(ctx.user.id, (tx, actor) => signVoucher(tx, actor, input.voucherId, input.slot));
+    const method = await confirmSigner(ctx.user.id, input);
+    await withActor(ctx.user.id, (tx, actor) => signVoucher(tx, actor, input.voucherId, input.slot, method));
   });
+
+export const updateVoucherPostingsAction = authedProcedure
+  .createServerAction()
+  .input(voucherPostingsInput)
+  .handler(async ({ input, ctx }) => withActor(ctx.user.id, (tx, actor) => updateVoucherPostings(tx, actor, input.voucherId, input.postings)));
+
+export const confirmAcceptanceAction = authedProcedure
+  .createServerAction()
+  .input(idInput)
+  .handler(async ({ input, ctx }) => withActor(ctx.user.id, (tx, actor) => confirmAcceptanceFile(tx, actor, input.id)));
 
 export const confirmVoucherAction = authedProcedure
   .createServerAction()

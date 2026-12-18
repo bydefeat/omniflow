@@ -9,6 +9,9 @@ import {
   budgetAvailability,
   authorizationProblem,
   checkInvoice,
+  defaultPostings,
+  postingProblem,
+  reversePostings,
   type InvoiceDraft,
   invoiceTotalProblem,
   isValidTaxCode,
@@ -350,5 +353,61 @@ describe("payment controls", () => {
   it("uses the Vietnam calendar day", () => {
     assert.equal(vnDate(new Date("2026-12-31T17:30:00Z")), "2027-01-01");
     assert.equal(vnDate(new Date("2026-12-31T16:59:00Z")), "2026-12-31");
+  });
+});
+
+describe("định khoản phiếu chi", () => {
+  const base = { regime: "TT99" as const, payeeType: "EMPLOYEE" as const, method: "CASH" as const, amount: 11_000_000n, deductibleVat: 0n, typeDebitAccount: null };
+
+  it("tạm ứng: Nợ 141 / Có 1111", () => {
+    assert.deepEqual(defaultPostings({ ...base, kind: "ADVANCE" }), [
+      { side: "DEBIT", account: "141", amount: "11000000" },
+      { side: "CREDIT", account: "1111", amount: "11000000" },
+    ]);
+  });
+
+  it("trả nhà cung cấp bằng ủy nhiệm chi: Nợ 331 / Có 1121, không tách thuế", () => {
+    const lines = defaultPostings({ ...base, kind: "PAYMENT", payeeType: "SUPPLIER", method: "TRANSFER", deductibleVat: 1_000_000n });
+    assert.deepEqual(lines.map((l) => [l.side, l.account, l.amount]), [
+      ["DEBIT", "331", "11000000"],
+      ["CREDIT", "1121", "11000000"],
+    ]);
+  });
+
+  it("chi phí có thuế được khấu trừ: tách Nợ 642 và Nợ 1331", () => {
+    const lines = defaultPostings({ ...base, kind: "PAYMENT", deductibleVat: 1_000_000n });
+    assert.deepEqual(lines.map((l) => [l.side, l.account, l.amount]), [
+      ["DEBIT", "642", "10000000"],
+      ["DEBIT", "1331", "1000000"],
+      ["CREDIT", "1111", "11000000"],
+    ]);
+    assert.equal(postingProblem(lines, { regime: "TT99", method: "CASH", kind: "PAYMENT", amount: 11_000_000n }), null);
+  });
+
+  it("TT133 dùng 6422; tài khoản cấu hình theo loại đơn chỉ dùng khi có trong danh mục", () => {
+    assert.equal(defaultPostings({ ...base, regime: "TT133", kind: "PAYMENT" })[0].account, "6422");
+    assert.equal(defaultPostings({ ...base, kind: "PAYMENT", typeDebitAccount: "6427" })[0].account, "6427");
+    assert.equal(defaultPostings({ ...base, regime: "TT133", kind: "PAYMENT", typeDebitAccount: "6427" })[0].account, "6422");
+  });
+
+  it("hoàn ứng chi bù: Nợ 141", () => {
+    assert.equal(defaultPostings({ ...base, kind: "SETTLEMENT" })[0].account, "141");
+  });
+
+  it("chặn định khoản lệch, sai tài khoản, sai tài khoản tiền", () => {
+    const v = { regime: "TT99" as const, method: "CASH" as const, kind: "PAYMENT" as const, amount: 1000n };
+    assert.match(postingProblem([{ side: "DEBIT", account: "642", amount: "1000" }], v)!, /2 đến 10/);
+    assert.match(postingProblem([{ side: "DEBIT", account: "999", amount: "1000" }, { side: "CREDIT", account: "1111", amount: "1000" }], v)!, /999/);
+    assert.match(postingProblem([{ side: "DEBIT", account: "642", amount: "900" }, { side: "CREDIT", account: "1111", amount: "1000" }], v)!, /Tổng Nợ/);
+    assert.match(postingProblem([{ side: "DEBIT", account: "642", amount: "1000" }, { side: "CREDIT", account: "1121", amount: "1000" }], v)!, /111x/);
+    assert.match(postingProblem([{ side: "DEBIT", account: "1121", amount: "1000" }, { side: "CREDIT", account: "1111", amount: "1000" }], v)!, /cả hai bên/);
+    assert.match(postingProblem([{ side: "DEBIT", account: "6428", amount: "1000" }, { side: "CREDIT", account: "1111", amount: "1000" }], { ...v, regime: "TT133" })!, /6428/);
+    assert.match(postingProblem([{ side: "DEBIT", account: "642", amount: "0" }, { side: "CREDIT", account: "1111", amount: "0" }], { ...v, amount: 0n })!, /nguyên dương/);
+  });
+
+  it("phiếu hủy chi đảo bên Nợ/Có và ghi Nợ tài khoản tiền", () => {
+    const lines = reversePostings(defaultPostings({ ...base, kind: "PAYMENT", payeeType: "SUPPLIER", method: "TRANSFER" }));
+    assert.deepEqual(lines.map((l) => [l.side, l.account]), [["CREDIT", "331"], ["DEBIT", "1121"]]);
+    assert.equal(postingProblem(lines, { regime: "TT99", method: "TRANSFER", kind: "REVERSAL", amount: 11_000_000n }), null);
   });
 });

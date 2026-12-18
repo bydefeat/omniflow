@@ -18,7 +18,7 @@ export const SYSTEM_ACTOR: Actor = { id: "system", name: "Hệ thống", email: 
 
 export const vnd = (value: string | null | undefined): Vnd => (value == null ? 0n : BigInt(value));
 
-export async function loadActor(tx: Tx, userId: string | null | undefined): Promise<Actor> {
+export async function loadActor(tx: Pick<Tx, "select">, userId: string | null | undefined): Promise<Actor> {
   if (!userId) return SYSTEM_ACTOR;
   const [row] = await tx.select({ id: user.id, name: user.name, email: user.email, role: user.role }).from(user).where(eq(user.id, userId));
   if (!row) return SYSTEM_ACTOR;

@@ -3,6 +3,7 @@
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import { type ColumnDef, tableFeatures, useTable } from "@tanstack/react-table";
 import { Button, Input, InputNumber, Select, theme } from "antd";
+import type { ReactNode } from "react";
 
 import { computeLine, computeTotals, formatVnd, isPositiveQuantity, type LineMoney, VAT_RATES, type VatRate } from "@/shared/libs/money.lib";
 
@@ -18,6 +19,10 @@ export type LineItemValue = {
 };
 
 const features = tableFeatures({});
+
+function renderTemplate<P>(template: unknown, props: P): ReactNode {
+  return typeof template === "function" ? template(props) : (template as ReactNode);
+}
 
 const ZERO: LineMoney = { amount: 0n, taxAmount: 0n, totalAmount: 0n };
 
@@ -189,7 +194,7 @@ export function LineItemsTable({ value = [], onChange }: Props) {
               <tr key={group.id}>
                 {group.headers.map((header) => (
                   <th key={header.id} className={`px-3 py-2 text-left font-medium ${widths[header.id] ?? ""}`}>
-                    <table.FlexRender header={header} />
+                    {renderTemplate(header.column.columnDef.header, header.getContext())}
                   </th>
                 ))}
               </tr>
@@ -200,7 +205,7 @@ export function LineItemsTable({ value = [], onChange }: Props) {
               <tr key={row.id} style={{ borderTop: `1px solid ${token.colorBorderSecondary}` }}>
                 {row.getAllCells().map((cell) => (
                   <td key={cell.id} className={`px-2 py-1.5 ${widths[cell.column.id] ?? ""}`}>
-                    <table.FlexRender cell={cell} />
+                    {renderTemplate(cell.column.columnDef.cell, cell.getContext())}
                   </td>
                 ))}
               </tr>

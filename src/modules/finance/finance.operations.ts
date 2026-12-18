@@ -21,6 +21,9 @@ import {
   EDITABLE_STATUSES,
   FINANCE_SETTING_DEFINITIONS,
   type FinanceSettings,
+  type PostingLine,
+  POSTING_SIDE_LABELS,
+  type SignMethod,
   IN_REVIEW_STATUSES,
   ORGANIZATION,
   SENSITIVE_DATA_ROLES,
@@ -47,6 +50,7 @@ import {
   type Tx,
   vnd,
 } from "./finance.ledger";
+import { acceptanceOf } from "./finance.links";
 import {
   advances,
   budgetLedger,
@@ -66,7 +70,12 @@ import {
 import {
   authorizationProblem,
   checkInvoice,
+  defaultPostings,
   type InvoiceDraft,
+  isChartAccount,
+  postingProblem,
+  reversePostings,
+  voucherVat,
   normalizeInvoiceNumber,
   paymentStatusOf,
   pitWithholding,
@@ -506,7 +515,11 @@ export type VoucherInput = {
   amount: string;
   description: string;
   attachedDocuments: number;
+  postings?: PostingLine[] | null;
 };
+
+const describePostings = (lines: PostingLine[]) =>
+  lines.map((l) => `${POSTING_SIDE_LABELS[l.side]} ${l.account} ${formatVnd(l.amount)}`).join("; ");
 
 export async function prepareVoucher(tx: Tx, actor: Actor, input: VoucherInput) {
   if (!hasAnyRole(actor, VOUCHER_PREPARER_ROLES)) deny("Chỉ kế toán được lập phiếu chi");
@@ -601,6 +614,31 @@ export async function prepareVoucher(tx: Tx, actor: Actor, input: VoucherInput) 
     today,
   });
 
+  const acceptance = await acceptanceOf(tx, request.id);
+  if (acceptance.file && !acceptance.confirmed) {
+    conflict(`Biên bản nghiệm thu "${acceptance.file.fileName}" do người đề nghị tự đánh dấu, cần kế toán hoặc người duyệt đơn xác nhận trước khi lập phiếu chi`);
+  }
+  const type = await loadTypeSettings(tx, request.requestTypeId);
+  if (!type) conflict("Loại đơn chưa cấu hình tài chính");
+  const postings =
+    input.postings ??
+    defaultPostings({
+      regime: settings.accountingRegime,
+      kind: type.kind,
+      payeeType: input.payeeType,
+      method: input.method,
+      amount,
+      deductibleVat: voucherVat({
+        committedBefore: committed,
+        amount,
+        invoiceTotal: invoices.reduce((sum, i) => sum + vnd(i.totalAmount), 0n),
+        deductibleVat: invoices.filter((i) => !i.vatNonDeductible).reduce((sum, i) => sum + vnd(i.taxAmount), 0n),
+      }),
+      typeDebitAccount: type.debitAccount,
+    });
+  const postingIssue = postingProblem(postings, { regime: settings.accountingRegime, method: input.method, kind: "PAYMENT", amount });
+  if (postingIssue) reject(postingIssue);
+
   const series = VOUCHER_SERIES[input.method];
   const year = vnYear();
   const number = await nextVoucherNumber(tx, series, year);
@@ -630,6 +668,7 @@ export async function prepareVoucher(tx: Tx, actor: Actor, input: VoucherInput) 
       attachedDocuments: input.attachedDocuments,
       accountingRegime: settings.accountingRegime,
       accountingPolicyRef: settings.accountingPolicyRef || null,
+      postings,
       preparedById: actor.id,
     })
     .returning({ id: paymentVouchers.id });
@@ -637,8 +676,8 @@ export async function prepareVoucher(tx: Tx, actor: Actor, input: VoucherInput) 
     action: "VOUCHER_PREPARED",
     targetType: "payment_voucher",
     targetId: created.id,
-    summary: `Lập ${code} cho ${request.code}: ${formatVnd(amount)} trả ${input.payeeName.trim()}`,
-    changes: { amount: amount.toString(), method: input.method, remainingBefore: remaining.toString() },
+    summary: `Lập ${code} cho ${request.code}: ${formatVnd(amount)} trả ${input.payeeName.trim()}; định khoản ${describePostings(postings)}`,
+    changes: { amount: amount.toString(), method: input.method, remainingBefore: remaining.toString(), postings },
   });
   await notifyUsers(
     tx,
@@ -668,7 +707,24 @@ async function activeAuthorization(tx: Tx, actorId: string, scope: "DIRECTOR" | 
   deny(lastProblem);
 }
 
-export async function signVoucher(tx: Tx, actor: Actor, voucherId: string, slot: "CHIEF" | "DIRECTOR") {
+export async function updateVoucherPostings(tx: Tx, actor: Actor, voucherId: string, postings: PostingLine[]) {
+  const { voucher } = await lockVoucher(tx, voucherId);
+  if (voucher.preparedById !== actor.id || !hasAnyRole(actor, VOUCHER_PREPARER_ROLES)) deny("Chỉ kế toán lập phiếu được sửa định khoản");
+  if (voucher.status !== "DRAFT" || voucher.chiefSignedById || voucher.directorSignedById) conflict(`Phiếu ${voucher.code} đã có chữ ký, định khoản đã khóa`);
+  const regime = voucher.accountingRegime === "TT133" ? "TT133" : "TT99";
+  const problem = postingProblem(postings, { regime, method: voucher.method, kind: voucher.kind, amount: vnd(voucher.amount) });
+  if (problem) reject(problem);
+  await tx.update(paymentVouchers).set({ postings }).where(eq(paymentVouchers.id, voucherId));
+  await recordAudit(tx, actor, {
+    action: "VOUCHER_POSTINGS_CHANGED",
+    targetType: "payment_voucher",
+    targetId: voucherId,
+    summary: `${voucher.code}: sửa định khoản thành ${describePostings(postings)}`,
+    changes: { postings: { from: voucher.postings, to: postings } },
+  });
+}
+
+export async function signVoucher(tx: Tx, actor: Actor, voucherId: string, slot: "CHIEF" | "DIRECTOR", method: SignMethod = "PASSWORD") {
   const { request, voucher } = await lockVoucher(tx, voucherId);
   if (voucher.status !== "DRAFT") conflict(`Phiếu ${voucher.code} không còn chờ ký`);
   const problem = segregationProblem({
@@ -695,8 +751,8 @@ export async function signVoucher(tx: Tx, actor: Actor, voucherId: string, slot:
     .update(paymentVouchers)
     .set({
       ...(slot === "CHIEF"
-        ? { chiefSignedById: actor.id, chiefSignedAt: now, chiefAuthorizationId: authorizationId }
-        : { directorSignedById: actor.id, directorSignedAt: now, directorAuthorizationId: authorizationId }),
+        ? { chiefSignedById: actor.id, chiefSignedAt: now, chiefAuthorizationId: authorizationId, chiefSignMethod: method }
+        : { directorSignedById: actor.id, directorSignedAt: now, directorAuthorizationId: authorizationId, directorSignMethod: method }),
       status: otherSigned ? "APPROVED" : "DRAFT",
     })
     .where(eq(paymentVouchers.id, voucherId));
@@ -704,8 +760,8 @@ export async function signVoucher(tx: Tx, actor: Actor, voucherId: string, slot:
     action: "VOUCHER_SIGNED",
     targetType: "payment_voucher",
     targetId: voucherId,
-    summary: `${voucher.code}: ${slot === "CHIEF" ? "Kế toán trưởng" : "Giám đốc"} ký duyệt chi ${formatVnd(amount)}${authorizationId ? " (ký thay theo ủy quyền)" : ""}`,
-    changes: { slot, authorizationId, status: { from: voucher.status, to: otherSigned ? "APPROVED" : "DRAFT" } },
+    summary: `${voucher.code}: ${slot === "CHIEF" ? "Kế toán trưởng" : "Giám đốc"} ký duyệt chi ${formatVnd(amount)}${authorizationId ? " (ký thay theo ủy quyền)" : ""}, xác nhận bằng ${method === "PIN" ? "PIN chứng thư số" : "mật khẩu tài khoản"}`,
+    changes: { slot, authorizationId, method, status: { from: voucher.status, to: otherSigned ? "APPROVED" : "DRAFT" } },
   });
   if (otherSigned) {
     const excluded = [request.requesterId, voucher.preparedById, otherSigned, actor.id];
@@ -911,6 +967,7 @@ export async function prepareReversal(tx: Tx, actor: Actor, voucherId: string, r
       attachedDocuments: 0,
       accountingRegime: voucher.accountingRegime,
       accountingPolicyRef: voucher.accountingPolicyRef,
+      postings: voucher.postings ? reversePostings(voucher.postings) : null,
       preparedById: actor.id,
     })
     .returning({ id: paymentVouchers.id });
@@ -1024,9 +1081,14 @@ export async function saveTypeSettings(
     overBudgetPolicy: "BLOCK" | "REQUIRE_CEO";
     requireInvoices: boolean;
     minAttachments: number;
+    debitAccount?: string | null;
   },
 ) {
   if (!actor.roles.includes("admin")) deny("Chỉ quản trị viên cấu hình loại đơn");
+  if (input.debitAccount) {
+    const regime = (await loadSettings(tx)).accountingRegime;
+    if (!isChartAccount(regime, input.debitAccount)) reject(`Tài khoản ${input.debitAccount} không có trong danh mục tài khoản ${regime}`);
+  }
   if (input.kind === null) {
     await tx.delete(financeTypeSettings).where(eq(financeTypeSettings.requestTypeId, input.requestTypeId));
   } else {
@@ -1036,6 +1098,7 @@ export async function saveTypeSettings(
       overBudgetPolicy: input.overBudgetPolicy,
       requireInvoices: input.kind === "PAYMENT" || input.kind === "SETTLEMENT" ? true : input.requireInvoices,
       minAttachments: input.minAttachments,
+      ...(input.debitAccount !== undefined ? { debitAccount: input.debitAccount || null } : {}),
     };
     await tx
       .insert(financeTypeSettings)

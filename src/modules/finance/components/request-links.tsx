@@ -9,9 +9,10 @@ import { useState } from "react";
 import { RequestStatusTag } from "@/modules/requests/components/request-status-tag";
 import { uploadAttachment } from "@/modules/requests/requests.action";
 import { ATTACHMENT_ACCEPT } from "@/modules/requests/requests.service";
+import { formatDateTime } from "@/shared/libs/format.lib";
 import { formatVnd } from "@/shared/libs/money.lib";
 
-import { createLinkedDraftAction, markAcceptanceFileAction, startAcceptanceSigningAction } from "../finance.action";
+import { confirmAcceptanceAction, createLinkedDraftAction, markAcceptanceFileAction, startAcceptanceSigningAction } from "../finance.action";
 import { PAYMENT_STATUS_META } from "../finance.constant";
 import type { RequestLinkRow, RequestLinks as RequestLinksData } from "../finance.query";
 
@@ -75,6 +76,15 @@ function AcceptancePanel({ requestId, editable, acceptance }: { requestId: strin
     await mark(created.id);
   }
 
+  async function confirm() {
+    setBusy(true);
+    const [, error] = await confirmAcceptanceAction({ id: requestId });
+    setBusy(false);
+    if (error) return message.error(error.message);
+    message.success("Đã xác nhận biên bản nghiệm thu");
+    router.refresh();
+  }
+
   async function sign() {
     setBusy(true);
     const [envelope, error] = await startAcceptanceSigningAction({ id: requestId });
@@ -98,7 +108,19 @@ function AcceptancePanel({ requestId, editable, acceptance }: { requestId: strin
       {acceptance.file && (
         <div>
           Tệp đính kèm: <Tag icon={<FileDoneOutlined />}>{acceptance.file.fileName}</Tag>
+          {acceptance.confirmation ? (
+            <Tag color="success">
+              Đã xác nhận: {acceptance.confirmation.name} · {formatDateTime(acceptance.confirmation.at)}
+            </Tag>
+          ) : (
+            !acceptance.confirmed && <Tag color="warning">Người đề nghị tự đánh dấu, chờ kế toán hoặc người duyệt xác nhận</Tag>
+          )}
         </div>
+      )}
+      {acceptance.canConfirm && (
+        <Button type="primary" loading={busy} onClick={confirm}>
+          Xác nhận đúng biên bản nghiệm thu đã ký
+        </Button>
       )}
       {envelope && (
         <div>

@@ -17,6 +17,8 @@ import {
   saveTypeSettingsAction,
 } from "../finance.action";
 import {
+  CHART_OF_ACCOUNTS,
+  DEFAULT_EXPENSE_ACCOUNT,
   FINANCE_KIND_LABELS,
   FINANCE_SETTING_DEFINITIONS,
   type FinanceSettings,
@@ -264,6 +266,24 @@ export function FinanceAdmin({ data }: { data: FinanceAdminData }) {
                   if (minAttachments !== t.minAttachments)
                     run(saveTypeSettingsAction({ requestTypeId: t.id, kind: t.kind, expenseCategoryId: t.expenseCategoryId!, overBudgetPolicy: t.overBudgetPolicy!, requireInvoices: t.requireInvoices!, minAttachments }));
                 }}
+              />
+            ),
+        },
+        {
+          title: "TK chi phí ghi Nợ (chi cho nhân viên, cá nhân)",
+          width: 260,
+          render: (_, t) =>
+            (t.kind === "PAYMENT" || t.kind === "PURCHASE") && (
+              <Select
+                className="w-full"
+                allowClear
+                showSearch={{ optionFilterProp: "label" }}
+                placeholder={`Mặc định ${DEFAULT_EXPENSE_ACCOUNT[data.settings.accountingRegime]}`}
+                value={t.debitAccount ?? undefined}
+                options={Object.entries(CHART_OF_ACCOUNTS[data.settings.accountingRegime]).map(([value, name]) => ({ value, label: `${value} – ${name}` }))}
+                onChange={(debitAccount) =>
+                  run(saveTypeSettingsAction({ requestTypeId: t.id, kind: t.kind, expenseCategoryId: t.expenseCategoryId!, overBudgetPolicy: t.overBudgetPolicy!, requireInvoices: t.requireInvoices!, minAttachments: t.minAttachments!, debitAccount: debitAccount ?? null }))
+                }
               />
             ),
         },

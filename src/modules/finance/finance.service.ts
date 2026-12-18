@@ -1,7 +1,14 @@
 import { compareQuantity, computeLine, formatVnd, maxVnd, type Vnd, type VatRate } from "@/shared/libs/money.lib";
 import { APP_TIME_ZONE } from "@/shared/libs/format.lib";
 
-import type { FinanceKind } from "./finance.constant";
+import {
+  type AccountingRegime,
+  CHART_OF_ACCOUNTS,
+  DEFAULT_EXPENSE_ACCOUNT,
+  type FinanceKind,
+  MONEY_ACCOUNT_BY_METHOD,
+  type PostingLine,
+} from "./finance.constant";
 
 const TAX_CODE_WEIGHTS = [31, 29, 23, 19, 17, 13, 7, 5, 3];
 
@@ -348,4 +355,67 @@ export function invoiceComparison(input: { invoiceTotal: Vnd; invoiceCount: numb
 export function voucherInvoiceProblem(input: { invoiceCount: number; invoiceTotal: Vnd; committedAfter: Vnd }) {
   if (input.invoiceCount === 0 || input.committedAfter <= input.invoiceTotal) return null;
   return `Tổng chi ${formatVnd(input.committedAfter)} sẽ vượt tổng hóa đơn hợp lệ ${formatVnd(input.invoiceTotal)} của đơn; mọi khoản chi phải có chứng từ hợp lệ theo Luật Kế toán 2015`;
+}
+
+export function isChartAccount(regime: AccountingRegime, account: string) {
+  return Object.hasOwn(CHART_OF_ACCOUNTS[regime], account);
+}
+
+export function defaultPostings(input: {
+  regime: AccountingRegime;
+  kind: FinanceKind;
+  payeeType: "EMPLOYEE" | "SUPPLIER" | "INDIVIDUAL";
+  method: "CASH" | "TRANSFER";
+  amount: Vnd;
+  deductibleVat: Vnd;
+  typeDebitAccount: string | null;
+}): PostingLine[] {
+  const credit = MONEY_ACCOUNT_BY_METHOD[input.method];
+  const amount = input.amount.toString();
+  let debit: string;
+  if (input.kind === "ADVANCE" || input.kind === "SETTLEMENT") debit = "141";
+  else if (input.payeeType === "SUPPLIER") debit = "331";
+  else debit = input.typeDebitAccount && isChartAccount(input.regime, input.typeDebitAccount) ? input.typeDebitAccount : DEFAULT_EXPENSE_ACCOUNT[input.regime];
+  const splitVat = debit !== "141" && debit !== "331" && input.deductibleVat > 0n && input.deductibleVat < input.amount;
+  const debits: PostingLine[] = splitVat
+    ? [
+        { side: "DEBIT", account: debit, amount: (input.amount - input.deductibleVat).toString() },
+        { side: "DEBIT", account: "1331", amount: input.deductibleVat.toString() },
+      ]
+    : [{ side: "DEBIT", account: debit, amount }];
+  return [...debits, { side: "CREDIT", account: credit, amount }];
+}
+
+export function voucherVat(input: { committedBefore: Vnd; amount: Vnd; invoiceTotal: Vnd; deductibleVat: Vnd }) {
+  return input.committedBefore === 0n && input.amount === input.invoiceTotal ? input.deductibleVat : 0n;
+}
+
+export function reversePostings(lines: PostingLine[]): PostingLine[] {
+  return lines.map((l) => ({ ...l, side: l.side === "DEBIT" ? "CREDIT" : "DEBIT" }));
+}
+
+export function postingProblem(
+  lines: PostingLine[],
+  voucher: { regime: AccountingRegime; method: "CASH" | "TRANSFER"; kind: "PAYMENT" | "REVERSAL"; amount: Vnd },
+) {
+  if (lines.length < 2 || lines.length > 10) return "Định khoản cần từ 2 đến 10 dòng";
+  const totals = { DEBIT: 0n, CREDIT: 0n };
+  for (const line of lines) {
+    if (!isChartAccount(voucher.regime, line.account)) return `Tài khoản ${line.account} không có trong danh mục tài khoản đang dùng (${voucher.regime})`;
+    if (!/^\d{1,15}$/.test(line.amount) || BigInt(line.amount) <= 0n) return `Số tiền dòng ${line.account} phải là số nguyên dương`;
+    totals[line.side] += BigInt(line.amount);
+  }
+  if (totals.DEBIT !== voucher.amount || totals.CREDIT !== voucher.amount) {
+    return `Tổng Nợ ${formatVnd(totals.DEBIT)} và tổng Có ${formatVnd(totals.CREDIT)} phải cùng bằng số tiền phiếu ${formatVnd(voucher.amount)}`;
+  }
+  const moneySide = voucher.kind === "PAYMENT" ? "CREDIT" : "DEBIT";
+  const moneyPrefix = MONEY_ACCOUNT_BY_METHOD[voucher.method].slice(0, 3);
+  const isMoney = (account: string) => account.startsWith("111") || account.startsWith("112");
+  for (const line of lines) {
+    if (line.side === moneySide && !line.account.startsWith(moneyPrefix)) {
+      return `Phiếu ${voucher.method === "CASH" ? "chi tiền mặt" : "ủy nhiệm chi"} phải ghi ${moneySide === "CREDIT" ? "Có" : "Nợ"} tài khoản ${moneyPrefix}x`;
+    }
+    if (line.side !== moneySide && isMoney(line.account)) return "Không ghi tài khoản tiền ở cả hai bên của phiếu chi";
+  }
+  return null;
 }
