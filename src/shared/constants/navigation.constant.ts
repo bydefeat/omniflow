@@ -3,6 +3,7 @@ import {
   AuditOutlined,
   BarChartOutlined,
   BankOutlined,
+  BookOutlined,
   CalendarOutlined,
   ContainerOutlined,
   LaptopOutlined,
@@ -141,6 +142,13 @@ export const WORKSPACE_NAV: NavItem[] = [
     label: "Sổ phiếu chi",
     href: "/workspace/finance/vouchers",
     icon: createElement(FileTextOutlined),
+    access: "finance",
+  },
+  {
+    key: "finance-ledger",
+    label: "Sổ cái",
+    href: "/workspace/finance/ledger",
+    icon: createElement(BookOutlined),
     access: "finance",
   },
   {

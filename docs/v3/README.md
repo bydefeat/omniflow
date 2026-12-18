@@ -57,4 +57,4 @@ Tài khoản mới: `hanhchinh@omniflow.local` (Quản lý hành chính).
 - Sửa hàng loạt lịch lặp; lái xe tự ghi nhật trình; định mức nhiên liệu, bảo dưỡng xe.
 - Khấu hao theo ngày trong tháng, bút toán khấu hao; thanh lý nhiều tài sản trong một hồ sơ; tự xử lý chênh lệch kiểm kê.
 - Quyết định thanh lý và quyết định hủy tài liệu chưa sinh qua văn bản đi (số quyết định nhập tay); Mục lục hồ sơ toàn phông.
-- Phiếu chi mới xác nhận ô ký bằng PIN chứng thư số (người chưa có chứng thư dùng mật khẩu, có ghi rõ), chưa ký số lên nội dung phiếu; chưa có sổ cái từ định khoản phiếu chi; chưa định khoản phiếu thu.
+- Phiếu chi lưu SHA-256 nội dung phiếu theo từng ô ký (kiểm lại trên trang và PDF) nhưng chưa ký PAdES/CAdES bằng chứng thư công cộng; sổ cái chỉ gồm bút toán phiếu chi; chưa định khoản phiếu thu.

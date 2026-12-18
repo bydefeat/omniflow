@@ -185,6 +185,24 @@ export function VoucherDetail({
             { key: "prepared", label: "Người lập", children: `${data.preparerName} · ${formatDateTime(v.preparedAt)}` },
             { key: "chief", label: "Kế toán trưởng", children: signed(data.chiefName, v.chiefSignedAt, v.chiefAuthorizationId, v.chiefSignMethod) },
             { key: "director", label: "Giám đốc", children: signed(data.directorName, v.directorSignedAt, v.directorAuthorizationId, v.directorSignMethod) },
+            ...(data.seals.length
+              ? [
+                  {
+                    key: "seals",
+                    label: "Dấu nội dung đã ký (SHA-256)",
+                    children: (
+                      <Space orientation="vertical" size={4}>
+                        {data.seals.map((s) => (
+                          <span key={s.slot}>
+                            {s.slot}: <code>{s.prefix}…</code>{" "}
+                            <Tag color={s.intact ? "success" : "error"}>{s.intact ? "Nội dung không đổi kể từ khi ký" : "Nội dung đã khác lúc ký"}</Tag>
+                          </span>
+                        ))}
+                      </Space>
+                    ),
+                  },
+                ]
+              : []),
             { key: "cashier", label: "Thủ quỹ / người chi", children: v.confirmedAt ? `${data.confirmerName} · ${formatDateTime(v.confirmedAt)}` : "Chưa chi" },
             { key: "receipt", label: "Người nhận xác nhận", children: data.receivedAt ? formatDateTime(data.receivedAt) : "—" },
             { key: "regime", label: "Chế độ kế toán", children: REGIME_LABELS[v.accountingRegime as keyof typeof REGIME_LABELS] ?? v.accountingRegime },

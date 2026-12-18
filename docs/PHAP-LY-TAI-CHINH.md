@@ -90,12 +90,28 @@ Danh mục dùng được (`CHART_OF_ACCOUNTS`, chỉ các tài khoản phát si
 
 Quản trị đặt TK chi phí theo từng loại đơn ở *Quản trị → Cấu hình tài chính → Loại đơn* (cột `finance_type_settings.debit_account`, kiểm theo danh mục của chế độ đang chọn; nếu sau đó đổi chế độ mà tài khoản không còn trong danh mục thì dùng mặc định). Kế toán xem và sửa định khoản ngay trong hộp "Lập phiếu chi" và trên trang phiếu (nút "Sửa định khoản") cho tới khi có chữ ký đầu tiên. Mỗi lần sửa ghi audit `VOUCHER_POSTINGS_CHANGED`.
 
-Hệ thống **không** tự hạch toán sổ cái; định khoản trên phiếu là đề xuất của người lập phiếu, người ký duyệt chịu trách nhiệm theo chữ ký. Không tự chia chi tiết 642x theo nội dung chi vì không đủ căn cứ từ dữ liệu đơn. Khoản khấu trừ thuế TNCN cá nhân vãng lai (3335) chưa tự tách vì phiếu ghi số tiền chi thực tế; kế toán thêm dòng nếu cần.
+Định khoản trên phiếu là đề xuất của người lập phiếu, người ký duyệt chịu trách nhiệm theo chữ ký. Không tự chia chi tiết 642x theo nội dung chi vì không đủ căn cứ từ dữ liệu đơn. Khoản khấu trừ thuế TNCN cá nhân vãng lai (3335) chưa tự tách vì phiếu ghi số tiền chi thực tế; kế toán thêm dòng nếu cần.
+
+## 6b. Sổ nhật ký chung / Sổ cái và dấu nội dung đã ký
+
+*Tài chính → Sổ cái* (`/workspace/finance/ledger`, chỉ vai trò tài chính) đọc định khoản của phiếu chi **đã chi** (`CONFIRMED`), kể cả phiếu hủy chi (định khoản đã đảo Nợ/Có khi lập). Ngày ghi sổ là ngày xác nhận chi (giờ Việt Nam). Lọc theo kỳ (tháng) và tài khoản (khớp tiền tố, ví dụ `111` gồm 1111): số dư đầu kỳ = tổng Nợ − Có trước kỳ, cộng phát sinh Nợ/Có trong kỳ, số dư cuối kỳ = đầu kỳ + Nợ − Có. Không lọc tài khoản thì là sổ nhật ký chung (Nợ = Có). Xuất CSV: `/api/finance/ledger?period=YYYY-MM&account=111`. Sổ chỉ đọc, chỉ gồm bút toán chi tiền từ phiếu chi; không phải sổ kế toán đầy đủ của doanh nghiệp.
+
+Khi Kế toán trưởng và Giám đốc ký ô của mình, hệ thống lưu SHA-256 của nội dung phiếu dạng chuẩn hóa (JSON theo thứ tự cố định: số phiếu, số tiền, người nhận, các dòng định khoản, mã đơn) vào `chief_content_hash` / `director_content_hash`. Trang phiếu và bản PDF hiện 16 ký tự đầu và kiểm "nội dung không đổi kể từ khi ký" bằng cách tính lại; PDF ghi mã băm hiện tại vào Subject và mã băm từng ô ký vào Keywords. Trigger `finance_guard_voucher` cấm sửa mã băm đã có. Đây là dấu toàn vẹn nội bộ, chưa phải chữ ký số PKI.
+
+Cột thêm (không có migration drizzle; chạy tay trước khi deploy bản này):
+
+```sql
+ALTER TABLE payment_vouchers
+  ADD COLUMN IF NOT EXISTS chief_content_hash varchar(64),
+  ADD COLUMN IF NOT EXISTS director_content_hash varchar(64);
+```
+
+Sau đó chạy lại `scripts/db-guards.ts` (hoặc seed) để cập nhật trigger.
 
 ## 7. Chưa làm
 
-- Chữ ký số PKI cho phiếu chi và UNC: phiếu chi đã xác nhận bằng PIN chứng thư số (mở khóa riêng), nhưng chưa băm nội dung phiếu và ký PAdES/CAdES lên bản phiếu; chưa dùng chứng thư số công cộng.
-- Sổ nhật ký chung, sổ cái từ định khoản phiếu chi; định khoản cho phiếu thu (nộp lại tạm ứng thừa).
+- Chữ ký số PKI cho phiếu chi và UNC: đã lưu SHA-256 nội dung phiếu theo từng ô ký, nhưng chưa ký PAdES/CAdES lên bản PDF; chưa dùng chứng thư số công cộng.
+- Định khoản cho phiếu thu (nộp lại tạm ứng thừa); sổ cái mới gồm bút toán phiếu chi, chưa có bút toán khấu hao, mua hàng, công nợ.
 - QR/mã tra cứu trên bản in phiếu chi; mẫu in 03-TT, 04-TT, 05-TT (đã có tiêu đề và ô ký trong `VOUCHER_FORMS`, chưa có hàm in).
 - Lưu tệp XML hóa đơn gốc; cảnh báo hóa đơn loại C thiếu mã cơ quan thuế.
 - Ngoại tệ và tỷ giá; định mức công tác phí theo chức danh/vùng; ma trận nghị quyết HĐQT; điều chỉnh khi trả chậm bằng tiền mặt.
