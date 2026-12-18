@@ -89,7 +89,7 @@ function ItemsTable({ items, totalAmount }: { items: ItemRow[]; totalAmount: str
 export function RequestDetail({ request }: { request: RequestDetailData }) {
   const history = request.revisions.flatMap((revision) => {
     const previous = request.revisions.find((r) => r.revision === revision.revision - 1);
-    return previous ? [{ revision, changes: diffRevisions(previous, revision, request.formSchema) }] : [];
+    return previous ? [{ revision, changes: diffRevisions(previous, revision, request.formSchema, request.userNames) }] : [];
   });
   return (
     <div className="space-y-6">
@@ -132,7 +132,7 @@ export function RequestDetail({ request }: { request: RequestDetailData }) {
           <Descriptions column={{ xs: 1, sm: 2 }} size="small" className="!mt-6" bordered>
             {request.formSchema.map((field) => (
               <Descriptions.Item key={field.key} label={field.label}>
-                {formatFieldValue(field, request.formData[field.key])}
+                {formatFieldValue(field, request.formData[field.key], request.userNames)}
               </Descriptions.Item>
             ))}
           </Descriptions>

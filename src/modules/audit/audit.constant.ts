@@ -64,6 +64,9 @@ export const AUDIT_ACTION_LABELS = {
   REQUEST_CONSULT_ANSWERED: "Cho ý kiến",
   REQUEST_SIGNED: "Ký duyệt",
   APPROVAL_ESCALATED: "Leo thang lượt duyệt",
+  LEAVE_BALANCE_SAVED: "Điều chỉnh ngày phép",
+  HOLIDAY_SAVED: "Lưu ngày nghỉ lễ",
+  HOLIDAY_DELETED: "Xóa ngày nghỉ lễ",
 } as const;
 
 export type AuditAction = keyof typeof AUDIT_ACTION_LABELS;

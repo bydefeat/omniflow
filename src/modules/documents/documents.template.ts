@@ -144,7 +144,11 @@ function drawLeave(w: PdfWriter, content: DocumentContent, org: OrgInfo) {
   labelled(w, "Ông (bà):", leave.applicantName);
   labelled(w, "Chức vụ:", leave.position);
   labelled(w, "Đơn vị công tác:", leave.department);
-  labelled(w, "Được nghỉ:", `${leave.leaveKind} từ ngày ${leave.from} đến hết ngày ${leave.to}.`);
+  labelled(
+    w,
+    "Được nghỉ:",
+    `${leave.leaveKind} từ ngày ${leave.from} đến hết ngày ${leave.to}${leave.days ? ` (${leave.days} ngày làm việc)` : ""}.`,
+  );
   if (leave.place) labelled(w, "Nơi nghỉ phép:", leave.place);
   if (leave.handover) labelled(w, "Người nhận bàn giao công việc:", leave.handover);
   w.y -= BODY.spaceAfter;

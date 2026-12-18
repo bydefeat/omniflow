@@ -10,6 +10,8 @@ import { RequestDiscussion } from "@/modules/approvals/components/request-discus
 import { ReturnNotice } from "@/modules/approvals/components/return-notice";
 import { CloneRequestButton } from "@/modules/requests/components/clone-request-button";
 import { FinanceLink } from "@/modules/finance/components/finance-link";
+import { CancelApprovedLeaveButton, RequestLeaveInfo } from "@/modules/leave/components/request-leave-info";
+import { getRequestLeave } from "@/modules/leave/leave.query";
 import { hasFinanceSettings } from "@/modules/finance/finance.query";
 import { RequestDetail } from "@/modules/requests/components/request-detail";
 import { getRequestDetail } from "@/modules/requests/requests.query";
@@ -17,6 +19,7 @@ import { listUserOptions } from "@/modules/users/users.query";
 import { PageHeader } from "@/shared/components/ui/page-header";
 import { PrintButton } from "@/shared/components/ui/print-button";
 import { requireSession } from "@/shared/libs/session.lib";
+import { vnDateOf } from "@/shared/libs/work-calendar.lib";
 
 export const metadata: Metadata = { title: "Chi tiết đơn" };
 
@@ -25,12 +28,13 @@ export default async function RequestPage({ params }: PageProps<"/workspace/requ
   const { user } = await requireSession();
   const request = await getRequestDetail(requestId);
   if (!request || request.requesterId !== user.id) notFound();
-  const [flow, returned, discussion, users, finance] = await Promise.all([
+  const [flow, returned, discussion, users, finance, leave] = await Promise.all([
     getRequestFlow(requestId),
     request.status === "RETURNED" ? getLatestReturn(requestId) : null,
     getRequestDiscussion(requestId),
     listUserOptions({ excludeId: user.id }),
     hasFinanceSettings(request.requestTypeId),
+    getRequestLeave(requestId),
   ]);
   if (!flow) notFound();
   const open = request.status === "IN_REVIEW" || request.status === "RETURNED";
@@ -60,12 +64,16 @@ export default async function RequestPage({ params }: PageProps<"/workspace/requ
               <CloneRequestButton requestId={request.id} />
             )}
             {open && <CancelRequestButton requestId={request.id} />}
+            {request.status === "APPROVED" && leave && leave.startDate > vnDateOf(new Date()) && (
+              <CancelApprovedLeaveButton requestId={request.id} />
+            )}
           </>
         }
       />
       {returned && <ReturnNotice info={returned} />}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="min-w-0 lg:col-span-2">
+        <div className="min-w-0 space-y-6 lg:col-span-2">
+          {leave && <RequestLeaveInfo leave={leave} owner />}
           <RequestDetail request={request} />
         </div>
         <div className="min-w-0 space-y-6">

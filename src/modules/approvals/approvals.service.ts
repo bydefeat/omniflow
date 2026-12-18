@@ -4,6 +4,7 @@ import type { StepAssignee, StepMode, Urgency } from "@/modules/request-types/re
 import type { RouteStep, RouteUser, StepSnapshot } from "@/modules/requests/requests.schema";
 import { APPROVER_ROLES } from "@/shared/constants/role.constant";
 import { computeLine, computeTotals, formatVnd, isVatRate } from "@/shared/libs/money.lib";
+import { addWorkingHours, type HolidaySet } from "@/shared/libs/work-calendar.lib";
 
 export type RouteFacts = {
   totalAmount: bigint;
@@ -313,8 +314,8 @@ export function decideAct(
   return { allowed: false, reason: "NOT_ASSIGNED" };
 }
 
-export function computeDueAt(from: Date, slaHours: number) {
-  return new Date(from.getTime() + slaHours * 3_600_000);
+export function computeDueAt(from: Date, slaHours: number, holidays: HolidaySet = new Set()) {
+  return addWorkingHours(from, slaHours, holidays);
 }
 
 export function hasApproverRole(roles: string[]) {

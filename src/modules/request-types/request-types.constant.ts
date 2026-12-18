@@ -7,7 +7,9 @@ export const FIELD_TYPE_LABELS: Record<FieldType, string> = {
   money: "Số tiền (VNĐ)",
   date: "Ngày",
   dateRange: "Khoảng ngày",
+  time: "Giờ (HH:mm)",
   select: "Lựa chọn",
+  user: "Chọn người trong công ty",
 };
 
 export const STEP_MODE_META: Record<StepMode, { label: string; hint: string; color: string }> = {

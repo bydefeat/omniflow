@@ -15,6 +15,8 @@ import { RequestDetail } from "@/modules/requests/components/request-detail";
 import { getRequestDetail } from "@/modules/requests/requests.query";
 import { listUserOptions } from "@/modules/users/users.query";
 import { FinanceLink } from "@/modules/finance/components/finance-link";
+import { RequestLeaveInfo } from "@/modules/leave/components/request-leave-info";
+import { getRequestLeave } from "@/modules/leave/leave.query";
 import { hasFinanceSettings } from "@/modules/finance/finance.query";
 import { PageHeader } from "@/shared/components/ui/page-header";
 import { PrintButton } from "@/shared/components/ui/print-button";
@@ -26,13 +28,14 @@ export default async function ApprovalDetailPage({ params }: PageProps<"/workspa
   const { requestId } = await params;
   const { user } = await requireSession();
   if (!(await canViewRequest(requestId, user.id))) notFound();
-  const [request, flow, actionable, discussion, consultations, users] = await Promise.all([
+  const [request, flow, actionable, discussion, consultations, users, leave] = await Promise.all([
     getRequestDetail(requestId),
     getRequestFlow(requestId),
     getActionableApproval(requestId, user.id),
     getRequestDiscussion(requestId),
     listMyOpenConsultations(requestId, user.id),
     listUserOptions({ excludeId: user.id }),
+    getRequestLeave(requestId),
   ]);
   if (!request || !flow || request.status === "DRAFT") notFound();
   const finance = await hasFinanceSettings(request.requestTypeId);
@@ -48,6 +51,7 @@ export default async function ApprovalDetailPage({ params }: PageProps<"/workspa
       />
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="min-w-0 space-y-6 lg:col-span-2">
+          {leave && <RequestLeaveInfo leave={leave} owner={false} />}
           <RequestDetail request={request} />
           {actionable && (
             <div data-print-hidden>

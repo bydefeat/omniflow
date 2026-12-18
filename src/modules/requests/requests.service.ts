@@ -2,9 +2,13 @@ import type { FormField } from "@/modules/request-types/request-types.validation
 import { formatDate, formatNumber } from "@/shared/libs/format.lib";
 import { formatVnd } from "@/shared/libs/money.lib";
 
-export function formatFieldValue(field: FormField, value: unknown) {
+export type UserNames = Record<string, string>;
+
+export function formatFieldValue(field: FormField, value: unknown, userNames: UserNames = {}) {
   if (value == null || value === "") return "—";
   switch (field.type) {
+    case "user":
+      return userNames[value as string] ?? "Người dùng không còn tồn tại";
     case "number":
       return formatNumber(value as number);
     case "money":
@@ -130,7 +134,17 @@ const money = (value: unknown) => (value == null || value === "" ? "—" : forma
 const show = (value: unknown) =>
   value == null || value === "" ? "—" : typeof value === "object" ? JSON.stringify(value) : String(value);
 
-export function diffRevisions(prev: RevisionLike, next: RevisionLike, formSchema: FormField[]): RevisionChange[] {
+export function userFieldIds(formSchema: FormField[], ...forms: Record<string, unknown>[]) {
+  const keys = formSchema.filter((f) => f.type === "user").map((f) => f.key);
+  return [...new Set(forms.flatMap((form) => keys.map((k) => form[k]).filter((v): v is string => typeof v === "string" && v !== "")))];
+}
+
+export function diffRevisions(
+  prev: RevisionLike,
+  next: RevisionLike,
+  formSchema: FormField[],
+  userNames: UserNames = {},
+): RevisionChange[] {
   const changes: RevisionChange[] = [];
   const push = (section: RevisionChange["section"], label: string, before: string, after: string) => {
     if (before !== after) changes.push({ section, label, before, after });
@@ -138,7 +152,12 @@ export function diffRevisions(prev: RevisionLike, next: RevisionLike, formSchema
   push("Nội dung", "Tiêu đề", prev.title, next.title);
   push("Nội dung", "Lý do / giải trình", prev.reason, next.reason);
   for (const field of formSchema) {
-    push("Nội dung", field.label, formatFieldValue(field, prev.formData[field.key]), formatFieldValue(field, next.formData[field.key]));
+    push(
+      "Nội dung",
+      field.label,
+      formatFieldValue(field, prev.formData[field.key], userNames),
+      formatFieldValue(field, next.formData[field.key], userNames),
+    );
   }
   push("Nội dung", "Tổng tiền", money(prev.totalAmount), money(next.totalAmount));
   const rows = Math.max(prev.items.length, next.items.length);

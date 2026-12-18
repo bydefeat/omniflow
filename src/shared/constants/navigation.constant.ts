@@ -4,6 +4,7 @@ import {
   BarChartOutlined,
   BankOutlined,
   BellOutlined,
+  CalendarOutlined,
   DollarOutlined,
   FundOutlined,
   ReconciliationOutlined,
@@ -190,6 +191,12 @@ export const ADMINISTRATOR_NAV: NavGroup[] = [
         label: "Người dùng",
         href: "/administrator/users",
         icon: createElement(TeamOutlined),
+      },
+      {
+        key: "admin-leave",
+        label: "Nghỉ phép & ngày lễ",
+        href: "/administrator/leave",
+        icon: createElement(CalendarOutlined),
       },
       {
         key: "documents",

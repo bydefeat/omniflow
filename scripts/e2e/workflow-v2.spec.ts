@@ -205,7 +205,7 @@ test("KB8: quá hạn bước được leo thang lên cấp trên kèm thông b�
   expect(revision.signed_by_id).toBe(await userId("employee"));
 
   const original = await waitingFor(requestId, "itLead");
-  await sql`update approvals set created_at = now() - interval '25 hours' where id = ${original}`;
+  await sql`update approvals set created_at = now() - interval '14 days' where id = ${original}`;
   const output = execFileSync("npm", ["run", "--silent", "sla:remind"], { cwd: root, env: process.env, encoding: "utf8", shell: true });
   expect(output).toMatch(/leo thang [1-9]/);
   const [old] = await sql`select result from approvals where id = ${original}`;
@@ -276,7 +276,7 @@ test("duyệt xong sinh giấy nghỉ phép, người duyệt ký số, văn th�
   const employee = await apiAs("employee");
   const requestId = await draft(employee, "LEAVE", {
     title: `Nghỉ phép ${Date.now()}`,
-    formData: { leaveKind: "Nghỉ phép năm", leaveDates: ["2027-01-04", "2027-01-05"], handover: "Đặng Thu Trang" },
+    formData: { leaveKind: "Nghỉ phép năm", leaveDates: ["2027-01-04", "2027-01-05"], handover: await userId("deputy") },
   });
   expect((await callAction(employee, "submitRequest", { requestId, pledge: true, password: PASSWORD }))[1]).toBeNull();
   const lead = await apiAs("itLead");
@@ -305,6 +305,7 @@ test("duyệt xong sinh giấy nghỉ phép, người duyệt ký số, văn th�
   expect(issued.status).toBe("ISSUED");
   expect(issued.symbol).toMatch(/^\d+\/[A-ZĐ]+-OMF/);
   expect((await status(requestId)).status).toBe("COMPLETED");
+  await sql`delete from leave_records where request_id = ${requestId}`;
 });
 
 test("trả lại rồi tăng số tiền thì phải duyệt lại từ đầu, không giữ bước đã duyệt", async () => {

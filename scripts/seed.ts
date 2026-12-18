@@ -4,6 +4,8 @@ import type { ApprovalStepConfig, AssigneeKind, FormField, Urgency } from "@/mod
 import { ensureFinanceGuards } from "@/modules/finance/finance.guards";
 import { seedFinance } from "@/modules/finance/finance.seed";
 import { seedDocuments } from "@/modules/documents/documents.seed";
+import { LEAVE_KINDS } from "@/modules/leave/leave.constant";
+import { seedHolidays, seedLeave } from "@/modules/leave/leave.seed";
 import { seedSignatures } from "@/modules/signatures/signatures.seed";
 import {
   approvalLimits,
@@ -248,12 +250,29 @@ async function seedDemo(boardId: string) {
         label: "Loại nghỉ",
         type: "select",
         required: true,
-        options: ["Nghỉ phép năm", "Nghỉ ốm", "Nghỉ việc riêng"],
+        options: LEAVE_KINDS.map((k) => k.value),
       },
       { key: "leaveDates", label: "Thời gian nghỉ", type: "dateRange", required: true },
-      { key: "handover", label: "Người nhận bàn giao", type: "text", required: false },
+      { key: "handover", label: "Người nhận bàn giao", type: "user", required: false },
     ],
     steps: [{ name: "Quản lý trực tiếp duyệt", assignees: [{ kind: "MANAGER" }], escalateAfterHours: 24 }],
+  });
+  await ensureRequestType({
+    code: "OVERTIME",
+    name: "Đề nghị làm thêm giờ",
+    description:
+      "Theo Điều 107 BLLĐ 2019 và NĐ 145/2020: ngày thường không quá 4 giờ, ngày nghỉ/lễ không quá 12 giờ, tối đa 40 giờ/tháng và 200 giờ/năm.",
+    slaHours: 16,
+    hasLineItems: false,
+    formSchema: [
+      { key: "overtimeDate", label: "Ngày làm thêm", type: "date", required: true },
+      { key: "overtimeFrom", label: "Từ giờ", type: "time", required: true },
+      { key: "overtimeTo", label: "Đến giờ", type: "time", required: true },
+    ],
+    steps: [
+      { name: "Quản lý trực tiếp duyệt", assignees: [{ kind: "MANAGER" }] },
+      { name: "Trưởng phòng duyệt", assignees: [{ kind: "DEPARTMENT_HEAD" }] },
+    ],
   });
   await ensureRequestType({
     code: "EXPENSE",
@@ -347,6 +366,7 @@ async function seedDemo(boardId: string) {
   await seedFinance({ ensureUser, password, adminEmail: process.env.DEFEAT_SEED_ADMIN_EMAIL ?? "" });
   await seedDocuments({ password, demo: true });
   await seedSignatures();
+  await seedLeave();
 
   console.info(`Tài khoản demo dùng mật khẩu: ${password}`);
 }
@@ -355,6 +375,7 @@ async function main() {
   const boardId = await ensureDepartment("PB_BGD", "Ban Giám đốc");
   await seedAdmin(boardId);
   await ensureFinanceGuards(db);
+  await seedHolidays();
   if (process.argv.includes("--demo")) await seedDemo(boardId);
   else await seedDocuments({ password: "", demo: false });
   console.info("Seed xong");

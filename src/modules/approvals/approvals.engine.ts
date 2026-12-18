@@ -16,6 +16,7 @@ import {
   type StepSnapshot,
 } from "@/modules/requests/requests.schema";
 import { delegations } from "@/modules/delegations/delegations.schema";
+import { loadHolidaySet } from "@/modules/leave/leave.query";
 import { user } from "@/modules/users/users.schema";
 import { ActionError } from "@/shared/libs/action.lib";
 import type { db } from "@/shared/libs/db.lib";
@@ -398,7 +399,7 @@ export async function advance(tx: Tx, outbox: Outbox, request: RequestCtx, after
 
     const now = new Date();
     await tx.update(stepInstances).set({ status: "ACTIVE", activatedAt: now }).where(eq(stepInstances.id, next.id));
-    const dueAt = computeDueAt(now, next.config.slaHours ?? request.snapshot.slaHours);
+    const dueAt = computeDueAt(now, next.config.slaHours ?? request.snapshot.slaHours, await loadHolidaySet(tx));
     await tx.insert(approvals).values(
       people.map((person) => ({
         requestId: request.id,
