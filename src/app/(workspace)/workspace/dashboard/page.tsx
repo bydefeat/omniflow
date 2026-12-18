@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
-import { canAccessApprovals, summarizePendingApprovals } from "@/modules/approvals/approvals.query";
-import { PendingApprovalsCard } from "@/modules/approvals/components/pending-approvals-card";
+import { InboxCard } from "@/modules/insights/components/inbox-card";
+import { getInbox } from "@/modules/insights/insights.inbox";
 import { LeaveBalanceCard } from "@/modules/leave/components/leave-balance-card";
 import { getCurrentLeaveBalance } from "@/modules/leave/leave.query";
 import { MyRequestsSummary } from "@/modules/requests/components/my-requests-summary";
@@ -12,19 +12,18 @@ export const metadata: Metadata = { title: "Tổng quan" };
 
 export default async function DashboardPage() {
   const { user } = await requireSession();
-  const [counts, recent, canApprove, leave] = await Promise.all([
+  const [counts, recent, inbox, leave] = await Promise.all([
     countMyRequestsByStatus(user.id),
     listMyRequests(user.id, 5),
-    canAccessApprovals(user.id),
+    getInbox(user),
     getCurrentLeaveBalance(user.id),
   ]);
-  const pending = canApprove ? await summarizePendingApprovals(user.id) : null;
 
   return (
     <>
-      <PageHeader title={`Xin chào, ${user.name}`} subtitle="Tổng quan đề xuất và công việc phê duyệt của bạn" />
+      <PageHeader title={`Xin chào, ${user.name}`} subtitle="Việc đang chờ bạn và tình hình các đề xuất của bạn" />
       <div className="space-y-6">
-        {pending && <PendingApprovalsCard total={pending.total} overdue={pending.overdue} />}
+        <InboxCard inbox={inbox} />
         <MyRequestsSummary counts={counts} recent={recent} />
         <LeaveBalanceCard balance={leave} />
       </div>

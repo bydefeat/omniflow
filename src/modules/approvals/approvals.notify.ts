@@ -3,11 +3,11 @@ import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { getActiveDelegates } from "@/modules/delegations/delegations.query";
 import { loadHolidaySet } from "@/modules/leave/leave.query";
 import { notifications } from "@/modules/notifications/notifications.schema";
+import { mailText } from "@/modules/notifications/notifications.service";
 import { requestFollowers, requests } from "@/modules/requests/requests.schema";
 import { user } from "@/modules/users/users.schema";
 import { FUNCTIONAL_ROLES, ROLE_LABELS } from "@/shared/constants/role.constant";
 import { db } from "@/shared/libs/db.lib";
-import { env } from "@/shared/libs/env.lib";
 import { isMailConfigured, queueMail } from "@/shared/libs/mail.lib";
 
 import type { HookTx } from "./approvals.hooks";
@@ -56,7 +56,7 @@ export async function queueNotificationMails(tx: Tx, outbox: Outbox) {
         .map((recipient) => ({
           to: recipient.email,
           subject: message.title,
-          text: `Chào ${recipient.name},\n\n${message.title}\n\nXem chi tiết: ${new URL(message.href, env.DEFEAT_BETTER_AUTH_PUBLIC_APPLICATION_BASE_URL)}`,
+          text: mailText(recipient.name, message.title, message.href),
         })),
     ),
   );

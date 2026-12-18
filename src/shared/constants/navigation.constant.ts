@@ -27,7 +27,7 @@ import {
 } from "@ant-design/icons";
 import { createElement, type ReactNode } from "react";
 
-export type NavAccess = "approvals" | "delegations" | "finance";
+export type NavAccess = "approvals" | "delegations" | "finance" | "manager";
 
 export type NavItem = {
   key: string;
@@ -49,6 +49,13 @@ export const WORKSPACE_NAV: NavItem[] = [
     label: "Tổng quan",
     href: "/workspace/dashboard",
     icon: createElement(HomeOutlined),
+  },
+  {
+    key: "unit-overview",
+    label: "Tổng quan đơn vị",
+    href: "/workspace/unit",
+    icon: createElement(BarChartOutlined),
+    access: "manager",
   },
   {
     key: "requests",

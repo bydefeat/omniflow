@@ -3,6 +3,8 @@
 import { Input, Select, Table } from "antd";
 import Link from "next/link";
 
+import type { Whereabouts } from "@/modules/approvals/approvals.whereabouts";
+import { WhereaboutsCell } from "@/modules/approvals/components/whereabouts";
 import { useListFilters } from "@/shared/hooks/list-filters.hook";
 import { formatDateTime, formatMoney } from "@/shared/libs/format.lib";
 import { PAGE_SIZE } from "@/shared/libs/list-params.lib";
@@ -22,6 +24,7 @@ export type RequestListRow = {
   updatedAt: Date;
   requesterName?: string;
   departmentName?: string | null;
+  where?: Whereabouts | null;
 };
 
 type Props = {
@@ -87,7 +90,7 @@ export function RequestsTable({
         size="small"
         dataSource={rows}
         loading={pending}
-        scroll={{ x: showRequester ? 1000 : 800 }}
+        scroll={{ x: showRequester ? 1240 : 1040 }}
         pagination={{
           current: filters.page,
           pageSize: PAGE_SIZE,
@@ -140,6 +143,12 @@ export function RequestsTable({
             dataIndex: "status",
             width: 110,
             render: (s: RequestStatus) => <RequestStatusTag status={s} />,
+          },
+          {
+            title: "Đang ở đâu",
+            key: "where",
+            width: 240,
+            render: (_: unknown, row: RequestListRow) => <WhereaboutsCell where={row.where ?? null} />,
           },
           {
             title: showRequester ? "Ngày gửi" : "Cập nhật",

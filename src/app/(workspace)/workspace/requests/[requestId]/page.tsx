@@ -4,15 +4,20 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { getLatestReturn, getRequestDiscussion, getRequestFlow } from "@/modules/approvals/approvals.query";
+import { getWhereabouts } from "@/modules/approvals/approvals.tracking";
 import { ApprovalTimeline } from "@/modules/approvals/components/approval-timeline";
 import { CancelRequestButton, WithdrawRequestButton } from "@/modules/approvals/components/cancel-request-button";
 import { RequestDiscussion } from "@/modules/approvals/components/request-discussion";
 import { ReturnNotice } from "@/modules/approvals/components/return-notice";
+import { WhereaboutsNotice } from "@/modules/approvals/components/whereabouts";
+import { RequestDocumentCard } from "@/modules/documents/components/request-document-card";
+import { getRequestOutgoing } from "@/modules/documents/documents.query";
 import { CloneRequestButton } from "@/modules/requests/components/clone-request-button";
 import { FinanceLink } from "@/modules/finance/components/finance-link";
 import { CancelApprovedLeaveButton, RequestLeaveInfo } from "@/modules/leave/components/request-leave-info";
 import { getRequestLeave } from "@/modules/leave/leave.query";
-import { hasFinanceSettings } from "@/modules/finance/finance.query";
+import { RequestPaymentCard } from "@/modules/finance/components/request-payment-card";
+import { getRequestPayment, hasFinanceSettings } from "@/modules/finance/finance.query";
 import { RequestDetail } from "@/modules/requests/components/request-detail";
 import { getRequestDetail } from "@/modules/requests/requests.query";
 import { listUserOptions } from "@/modules/users/users.query";
@@ -28,13 +33,16 @@ export default async function RequestPage({ params }: PageProps<"/workspace/requ
   const { user } = await requireSession();
   const request = await getRequestDetail(requestId);
   if (!request || request.requesterId !== user.id) notFound();
-  const [flow, returned, discussion, users, finance, leave] = await Promise.all([
+  const [flow, returned, discussion, users, finance, leave, whereabouts, document, payment] = await Promise.all([
     getRequestFlow(requestId),
     request.status === "RETURNED" ? getLatestReturn(requestId) : null,
     getRequestDiscussion(requestId),
     listUserOptions({ excludeId: user.id }),
     hasFinanceSettings(request.requestTypeId),
     getRequestLeave(requestId),
+    getWhereabouts([requestId]),
+    getRequestOutgoing(requestId, user),
+    getRequestPayment(requestId),
   ]);
   if (!flow) notFound();
   const open = request.status === "IN_REVIEW" || request.status === "RETURNED";
@@ -71,12 +79,15 @@ export default async function RequestPage({ params }: PageProps<"/workspace/requ
         }
       />
       {returned && <ReturnNotice info={returned} />}
+      {!returned && <WhereaboutsNotice where={whereabouts.get(requestId) ?? null} />}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="min-w-0 space-y-6 lg:col-span-2">
           {leave && <RequestLeaveInfo leave={leave} owner />}
           <RequestDetail request={request} />
         </div>
         <div className="min-w-0 space-y-6">
+          {payment && <RequestPaymentCard payment={payment} />}
+          {document && <RequestDocumentCard document={document} />}
           <ApprovalTimeline flow={flow} />
           {request.status !== "DRAFT" && (
             <RequestDiscussion

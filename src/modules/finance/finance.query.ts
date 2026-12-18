@@ -592,3 +592,27 @@ export async function canReduceItems(userId: string, requestId: string) {
   if (!request) return false;
   return waiting.some((w) => decideAct({ ...w, requesterId: request.requesterId }, context.id, context.delegators.map((d) => d.id)).allowed);
 }
+
+export async function getRequestPayment(requestId: string) {
+  const [head] = await db
+    .select({ paymentStatus: requests.paymentStatus, payableAmount: requests.payableAmount, paidAmount: requests.paidAmount })
+    .from(requests)
+    .where(eq(requests.id, requestId));
+  if (!head?.paymentStatus) return null;
+  const vouchers = await db
+    .select({
+      id: paymentVouchers.id,
+      code: paymentVouchers.code,
+      kind: paymentVouchers.kind,
+      method: paymentVouchers.method,
+      status: paymentVouchers.status,
+      amount: paymentVouchers.amount,
+      confirmedAt: paymentVouchers.confirmedAt,
+    })
+    .from(paymentVouchers)
+    .where(eq(paymentVouchers.requestId, requestId))
+    .orderBy(asc(paymentVouchers.preparedAt));
+  return { ...head, paymentStatus: head.paymentStatus, vouchers };
+}
+
+export type RequestPayment = NonNullable<Awaited<ReturnType<typeof getRequestPayment>>>;

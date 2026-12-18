@@ -109,6 +109,18 @@ export function incomingSituation(
   return today > input.deadline ? "OVERDUE" : "IN_PROGRESS";
 }
 
+export function shiftDate(isoDate: string, days: number) {
+  const date = new Date(`${isoDate}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+export function incomingReminderStage(deadline: string | null, today: string, soonDays: number): "OVERDUE" | "DUE_SOON" | null {
+  if (!deadline) return null;
+  if (today > deadline) return "OVERDUE";
+  return deadline <= shiftDate(today, soonDays) ? "DUE_SOON" : null;
+}
+
 export function titleForRoles(role: string | null | undefined) {
   const roles = parseRoles(role);
   for (const key of ["ceo", "cfo", "chief_accountant", "approver", "clerk", "accountant", "hr"]) {
@@ -594,5 +606,5 @@ export async function createDocumentFromRequest(tx: Tx, requestId: string, optio
     comment: `Sinh từ đơn ${request.code ?? request.id} (${row.typeName})`,
     version: version.version,
   });
-  return { id: created.id };
+  return { id: created.id, signerId: created.signerId, subject: created.subject };
 }

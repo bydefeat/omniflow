@@ -4,14 +4,16 @@ export type WorkspaceAccess = {
   canApprove: boolean;
   canDelegate: boolean;
   canFinance?: boolean;
+  canManage?: boolean;
 };
 
-export function visibleWorkspaceNav({ canApprove, canDelegate, canFinance }: WorkspaceAccess): NavItem[] {
+export function visibleWorkspaceNav({ canApprove, canDelegate, canFinance, canManage }: WorkspaceAccess): NavItem[] {
   return WORKSPACE_NAV.filter(
     (item) =>
       !item.access ||
       (item.access === "approvals" && canApprove) ||
       (item.access === "delegations" && canDelegate) ||
-      (item.access === "finance" && canFinance),
+      (item.access === "finance" && canFinance) ||
+      (item.access === "manager" && canManage),
   );
 }

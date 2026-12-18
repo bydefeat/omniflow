@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { withWhereabouts } from "@/modules/approvals/approvals.tracking";
 import { listRequestTypes } from "@/modules/request-types/request-types.query";
 import { ExportRequestsButton } from "@/modules/requests/components/export-requests-button";
 import { RequestsTable } from "@/modules/requests/components/requests-table";
@@ -22,7 +23,7 @@ export default async function AdminRequestsPage({ searchParams }: PageProps<"/ad
         extra={<ExportRequestsButton filters={filters} total={total} />}
       />
       <RequestsTable
-        rows={rows}
+        rows={await withWhereabouts(rows)}
         total={total}
         filters={filters}
         types={types}

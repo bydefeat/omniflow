@@ -8,7 +8,7 @@ import type { ReactNode } from "react";
 import { Logo } from "@/shared/components/ui/logo";
 import { type ShellUser, UserAvatarMenu } from "@/shared/components/ui/user-avatar-menu";
 
-export function Topbar({ user, extra }: { user: ShellUser; extra?: ReactNode }) {
+export function Topbar({ user, extra, start }: { user: ShellUser; extra?: ReactNode; start?: ReactNode }) {
   const { token } = theme.useToken();
 
   return (
@@ -22,7 +22,7 @@ export function Topbar({ user, extra }: { user: ShellUser; extra?: ReactNode }) 
       <Link href="/workspace/dashboard" className="md:hidden">
         <Logo />
       </Link>
-      <div className="hidden md:block" />
+      <div className="min-w-0 flex-1 md:max-w-md">{start}</div>
       <div className="flex items-center gap-2 md:gap-3">
         <Link href="/workspace/requests/new" className="hidden sm:block">
           <Button type="primary" icon={<PlusOutlined />}>

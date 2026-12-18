@@ -3,7 +3,7 @@
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 
 import { departments } from "@/modules/departments/departments.schema";
-import { notifications } from "@/modules/notifications/notifications.schema";
+import { type NotificationKind, notifyUsers as notifyAndMail } from "@/modules/notifications/notifications.service";
 import { requests } from "@/modules/requests/requests.schema";
 import type { SignatureSlot } from "@/modules/signatures/signatures.contract";
 import { signPdfAsOrganization, signPdfAsPerson } from "@/modules/signatures/signatures.service";
@@ -64,7 +64,6 @@ import {
   uploadDraftInput,
 } from "./documents.validation";
 
-type NotificationType = (typeof notifications.$inferInsert)["type"];
 type Me = DocActor & { name: string; email: string };
 
 const meOf = (ctx: { user: { id: string; role?: string | null; departmentId: string; name: string; email: string } }): Me => ctx.user;
@@ -72,10 +71,8 @@ const meOf = (ctx: { user: { id: string; role?: string | null; departmentId: str
 const outgoingHref = (id: string) => `/workspace/documents/outgoing/${id}`;
 const incomingHref = (id: string) => `/workspace/documents/incoming/${id}`;
 
-async function notifyUsers(tx: Tx, userIds: (string | null | undefined)[], type: NotificationType, title: string, href: string, exceptId?: string) {
-  const unique = [...new Set(userIds.filter((id): id is string => Boolean(id) && id !== exceptId))];
-  if (unique.length === 0) return;
-  await tx.insert(notifications).values(unique.map((userId) => ({ userId, type, title: title.slice(0, 200), href })));
+async function notifyUsers(tx: Tx, userIds: (string | null | undefined)[], type: NotificationKind, title: string, href: string, exceptId?: string) {
+  await notifyAndMail(tx, userIds, { type, title, href }, exceptId);
 }
 
 async function clerkIds(tx: Tx) {
