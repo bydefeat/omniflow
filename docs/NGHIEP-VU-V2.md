@@ -130,6 +130,11 @@ Khi đơn có `outputDocumentKind` được duyệt bước cuối: hệ thống
 - **CA nội bộ** "OmniFlow Root CA": khóa riêng nằm ngoài DB (file hoặc env), cấp chứng thư X.509 cho từng người dùng và một chứng thư tổ chức (vai trò con dấu).
 - **Chứng thư người dùng**: người dùng tự kích hoạt bằng mã PIN (6–8 số); khóa riêng PKCS#8 mã hóa bằng PIN, lưu DB. Thu hồi được (admin). Ảnh chữ ký PNG người dùng tự tải lên trong hồ sơ.
 - **Ký**: PAdES (`ETSI.CAdES.detached`), mỗi chữ ký là một lần cập nhật nối thêm (incremental), hình thể hiện chữ ký nằm trong widget appearance (không vẽ lên trang sau khi đã có chữ ký). Đặt chữ ký vào ô tương ứng của khối chữ ký đã chừa sẵn khi sinh PDF.
+- **Ký mọi loại tệp thật**: PDF tải lên được ký giữ nguyên chữ ký có sẵn; Word (.doc, .docx, .odt, .rtf) được chuyển sang PDF bằng LibreOffice ở server rồi ký (văn bản điện tử ký số dùng định dạng PDF); ảnh được đặt vào trang A4. Tệp gốc và SHA-256 của nó được lưu, liên kết với bản PDF đã ký. Người ký chọn trang và kéo ô chữ ký trên bản xem trước.
+- **Trình ký tài liệu**: bất kỳ ai tải tệp lên, chọn người ký theo thứ tự (có thể có nhóm ký song song), tùy chọn đóng dấu cơ quan ở cuối. Người ký từ chối thì phải ghi lý do và tài liệu quay về người gửi để sửa, tải phiên bản mới và trình lại. Ví dụ: đơn nghỉ phép do chính người làm đơn ký trước, rồi đến quản lý.
+- **Người chịu trách nhiệm**: trước khi ký, người ký phải xem đúng bản PDF sẽ được ký và mã SHA-256 của nó, tích "Tôi đã đọc toàn bộ nội dung và chịu trách nhiệm trước pháp luật về văn bản này", rồi nhập PIN. Hệ thống lưu người ký, thời điểm, IP, trình duyệt, hash trước và sau khi ký, lời xác nhận, số serial chứng thư. Bản đã ký là bất biến; muốn sửa thì phải tạo phiên bản mới và ký lại.
+- **Người đại diện theo pháp luật và ủy quyền**: chữ ký số của cơ quan (thay con dấu) chỉ người đại diện theo pháp luật (admin cấu hình, ví dụ Giám đốc) hoặc người có văn bản ủy quyền còn hiệu lực mới được dùng. Ký TUQ. phải dẫn chiếu một văn bản ủy quyền; ký KT. dành cho cấp phó theo chức vụ. Bảng ủy quyền ký ghi người ủy quyền, người được ủy quyền, phạm vi, thời hạn, số văn bản ủy quyền và tệp scan, thu hồi được. Trang xác minh và hình thể hiện chữ ký đều hiện các thông tin này.
+- **Người làm đơn ký đơn của mình**: loại đơn có cờ "người làm đơn phải ký" (nghỉ phép, tạm ứng, đề nghị thanh toán). Khi nộp, người làm đơn cam đoan nội dung đúng sự thật, xác nhận lại mật khẩu và ký lên PDF của đơn.
 - **Nhà cung cấp**: interface `SigningProvider { certificateChain(); signDigest(digest) }`. Bản demo dùng `InternalCaProvider`; VNPT SmartCA / Viettel MySign (ký hash từ xa) cắm vào sau.
 - **Xác minh**: kiểm tra từng chữ ký (hash khớp, chuỗi chứng thư về Root CA, chứng thư chưa thu hồi) và chữ ký cuối phủ toàn bộ tệp. Trang công khai `/verify/[code]` hiện thông tin văn bản, danh sách chữ ký và kết quả; cho phép tải lên một PDF để kiểm tra.
 - **Giới hạn pháp lý** (ghi rõ trong báo cáo đồ án): chữ ký từ CA nội bộ là chữ ký điện tử chuyên dùng theo Luật GDĐT 2023, dùng nội bộ; chưa tương đương chữ ký tay hay con dấu (cần CA công cộng được cấp phép). Bản demo không có HSM, OCSP, TSA.
@@ -179,7 +184,7 @@ Người duyệt được **giảm** số lượng hoặc đơn giá từng dòn
 - Sau khi đơn tiền được duyệt, đơn vào **hàng chờ chi** của Kế toán. Kế toán lập **phiếu chi** (tiền mặt) hoặc **ủy nhiệm chi** (chuyển khoản: ngân hàng, số tài khoản, tên người thụ hưởng), có số phiếu theo sổ riêng.
 - Tổng đã chi của một đơn **không vượt** số được duyệt (DB check + khóa dòng). Hỗ trợ chi nhiều lần. Trạng thái chi: `UNPAID`, `PARTIALLY_PAID`, `PAID`.
 - **Tách nhiệm vụ**: người làm đơn, người duyệt và người lập phiếu chi phải khác nhau; phiếu chi phải có Kế toán trưởng (hoặc CFO) duyệt trước khi xác nhận đã chi. Xác nhận chi yêu cầu nhập lại mật khẩu.
-- Phiếu chi in theo mẫu 02-TT (Thông tư 200/2014/TT-BTC) có số tiền bằng chữ và các ô ký.
+- Phiếu chi in theo mẫu 02-TT của chế độ kế toán đang áp dụng (cấu hình: Thông tư 99/2025/TT-BTC, hiệu lực từ 01/01/2026 thay Thông tư 200/2014; hoặc Thông tư 133/2016 cho doanh nghiệp nhỏ và vừa), có số tiền bằng chữ và đủ 5 ô ký: giám đốc hoặc người được ủy quyền, kế toán trưởng, người lập, thủ quỹ, người nhận tiền.
 - Đơn đã duyệt bị khóa số tiền; muốn đổi phải làm đơn điều chỉnh (liên kết đơn gốc, đơn gốc bị thay thế, ngân sách điều chỉnh theo).
 
 ### 6.8 Kiểm soát và đối soát
@@ -187,6 +192,17 @@ Người duyệt được **giảm** số lượng hoặc đơn giá từng dòn
 - Mọi sự kiện tiền (giữ ngân sách, duyệt giảm, lập phiếu, xác nhận chi, hủy phiếu) ghi audit log kèm người, thời điểm, giá trị trước và sau.
 - Phiếu chi đã xác nhận không xóa, không sửa; sai thì lập phiếu hủy (bút toán đảo) có lý do.
 - Báo cáo đối soát: tổng đã duyệt, đã chi, còn phải chi theo kỳ; danh sách lệch.
+
+### 6.9 Tuân thủ pháp luật
+
+Nghiên cứu đầy đủ, bảng 38 yêu cầu và các điểm chưa xác nhận từ văn bản gốc: `docs/research/05-phap-ly-tai-chinh.md`. Bảng yêu cầu đã cài đặt (căn cứ → cách hệ thống thực thi → nơi trong code): `docs/PHAP-LY-TAI-CHINH.md`. Nguyên tắc:
+
+- Văn bản đang hiệu lực (12/2026): Luật Kế toán 88/2015 (sửa bởi Luật 56/2024), Thông tư 99/2025/TT-BTC hoặc 133/2016, NĐ 174/2016 (lưu trữ), hóa đơn theo NĐ 254/2026 và TT 91/2026, Luật Thuế GTGT 48/2024 và NĐ 181/2025, NĐ 320/2025 (thuế TNDN), NĐ 253/2026 (thuế TNCN), Luật GDĐT 2023, Luật Bảo vệ dữ liệu cá nhân 91/2025 và NĐ 356/2025.
+- Mọi ngưỡng và thuế suất là **cấu hình có căn cứ pháp lý và thời gian hiệu lực**, không viết cứng: chi từ 5.000.000 đ (gồm VAT) phải không dùng tiền mặt để được khấu trừ VAT và tính vào chi phí được trừ; thuế suất 8% chỉ đến 31/12/2026; khấu trừ 10% TNCN cá nhân vãng lai từ 5.000.000 đ/lần.
+- Chứng từ đã ký không sửa, không xóa; sai thì hủy có lý do và lập chứng từ thay thế hoặc bút toán đảo (Luật Kế toán Điều 13, 18, 27). Lưu phiếu chi, hóa đơn 10 năm; không tự động xóa.
+- Chỉ được chi khi đã có chữ ký người duyệt chi **và** kế toán trưởng (Luật Kế toán Điều 19.3). Ký thay phải có văn bản ủy quyền còn hiệu lực, đúng phạm vi và hạn mức.
+- Số tài khoản ngân hàng, số định danh là dữ liệu cá nhân nhạy cảm: mã hóa khi lưu, che khi hiển thị, giới hạn vai trò được xem, ghi log truy cập, có ghi nhận đồng ý.
+- Điểm nào chưa xác nhận được từ văn bản gốc thì để cấu hình và hiện nhãn "cần xác nhận" trong trang cài đặt.
 
 ## 7. Kịch bản demo
 
