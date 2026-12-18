@@ -47,7 +47,7 @@ export function RequestTypesManager({ types }: { types: RequestTypeRow[] }) {
             icon={<PlusOutlined />}
             onClick={() => {
               form.resetFields();
-              form.setFieldsValue({ slaHours: 24, hasLineItems: false });
+              form.setFieldsValue({ slaHours: 24, hasLineItems: false, defaultUrgency: "NORMAL", allowOverBudget: false, requiresRequesterSignature: false });
               setOpen(true);
             }}
           >

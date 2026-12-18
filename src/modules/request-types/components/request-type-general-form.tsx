@@ -34,6 +34,9 @@ export function RequestTypeGeneralForm({ type }: { type: RequestTypeDetail }) {
           description: type.description,
           slaHours: type.slaHours,
           hasLineItems: type.hasLineItems,
+          defaultUrgency: type.defaultUrgency,
+          allowOverBudget: type.allowOverBudget,
+          requiresRequesterSignature: type.requiresRequesterSignature,
         }}
         onFinish={save}
       >

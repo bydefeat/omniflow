@@ -1,7 +1,7 @@
 "use client";
 
 import { DeleteOutlined, EditOutlined, PlusOutlined } from "@ant-design/icons";
-import { App, Button, Form, Input, Modal, Popconfirm, Space, Table } from "antd";
+import { App, Button, Form, Input, Modal, Popconfirm, Select, Space, Table } from "antd";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
@@ -15,7 +15,9 @@ import {
 import type { DepartmentRow } from "../departments.query";
 import type { DepartmentFormValues } from "../departments.validation";
 
-export function DepartmentsManager({ departments }: { departments: DepartmentRow[] }) {
+type UserOption = { id: string; name: string; employeeCode: string };
+
+export function DepartmentsManager({ departments, users }: { departments: DepartmentRow[]; users: UserOption[] }) {
   const router = useRouter();
   const { message } = App.useApp();
   const [form] = Form.useForm<DepartmentFormValues>();
@@ -25,7 +27,7 @@ export function DepartmentsManager({ departments }: { departments: DepartmentRow
 
   function openForm(row: DepartmentRow | null) {
     setEditing(row);
-    form.setFieldsValue(row ?? { code: "", name: "", phone: "" });
+    form.setFieldsValue(row ?? { code: "", name: "", phone: "", headId: null });
     setOpen(true);
   }
 
@@ -70,6 +72,7 @@ export function DepartmentsManager({ departments }: { departments: DepartmentRow
         columns={[
           { title: "Mã", dataIndex: "code", width: 140 },
           { title: "Tên phòng ban", dataIndex: "name" },
+          { title: "Trưởng phòng", dataIndex: "headName", width: 180, render: (v) => v ?? "—" },
           { title: "Số nội bộ", dataIndex: "phone", width: 140, render: (v) => v ?? "—" },
           { title: "Số người", dataIndex: "userCount", width: 100, align: "right" },
           {
@@ -130,6 +133,14 @@ export function DepartmentsManager({ departments }: { departments: DepartmentRow
             rules={[{ required: true, message: "Vui lòng nhập tên" }]}
           >
             <Input maxLength={100} />
+          </Form.Item>
+          <Form.Item name="headId" label="Trưởng phòng" extra="Dùng cho bước duyệt “Trưởng phòng của người làm đơn”">
+            <Select
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              options={users.map((u) => ({ value: u.id, label: `${u.name} (${u.employeeCode})` }))}
+            />
           </Form.Item>
           <Form.Item name="phone" label="Số máy nội bộ">
             <Input maxLength={15} />

@@ -1,6 +1,8 @@
 "use client";
 
-import { Form, Input, InputNumber, Switch } from "antd";
+import { Form, Input, InputNumber, Select, Switch } from "antd";
+
+import { URGENCY_META } from "../request-types.constant";
 
 export function RequestTypeFields() {
   return (
@@ -34,6 +36,27 @@ export function RequestTypeFields() {
           label="Có bảng hạng mục chi tiết"
           valuePropName="checked"
           extra="Bật cho đơn tài chính / mua sắm: nhập tên hàng, số lượng, đơn giá, tự tính tổng tiền."
+        >
+          <Switch />
+        </Form.Item>
+      </div>
+      <div className="grid gap-x-4 sm:grid-cols-3">
+        <Form.Item name="defaultUrgency" label="Độ khẩn mặc định">
+          <Select options={Object.entries(URGENCY_META).map(([value, m]) => ({ value, label: m.label }))} />
+        </Form.Item>
+        <Form.Item
+          name="allowOverBudget"
+          label="Cho phép trình vượt ngân sách"
+          valuePropName="checked"
+          extra="Vượt ngân sách thì lộ trình tự thêm bước Tổng giám đốc duyệt."
+        >
+          <Switch />
+        </Form.Item>
+        <Form.Item
+          name="requiresRequesterSignature"
+          label="Người làm đơn ký xác nhận"
+          valuePropName="checked"
+          extra="Khi nộp phải cam đoan và nhập lại mật khẩu; lưu mã băm nội dung."
         >
           <Switch />
         </Form.Item>

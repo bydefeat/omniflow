@@ -11,7 +11,9 @@ export async function listDepartments() {
       code: departments.code,
       name: departments.name,
       phone: departments.phone,
-      userCount: sql<number>`(select count(*) from "user" u where u.department_id = ${departments.id})`.mapWith(
+      headId: departments.headId,
+      headName: sql<string | null>`(select u.name from "user" u where u.id = departments.head_id)`,
+      userCount: sql<number>`(select count(*) from "user" u where u.department_id = departments.id)`.mapWith(
         Number,
       ),
     })
