@@ -17,6 +17,12 @@ export const AUDIT_ACTION_LABELS = {
   APPROVAL_REASSIGNED: "Giao lại người duyệt",
   DELEGATION_CREATED: "Tạo ủy quyền thay",
   DELEGATION_CANCELLED: "Hủy ủy quyền",
+  SIGNING_CERTIFICATE_ISSUED: "Cấp chứng thư số",
+  SIGNING_CERTIFICATE_REVOKED: "Thu hồi chứng thư số",
+  SIGNING_PIN_CHANGED: "Đổi PIN ký số",
+  SIGNING_PIN_LOCKED: "Khóa ký số do sai PIN",
+  SIGNATURE_IMAGE_UPDATED: "Cập nhật ảnh chữ ký/con dấu",
+  PDF_SIGNED: "Ký số văn bản",
 } as const;
 
 export type AuditAction = keyof typeof AUDIT_ACTION_LABELS;
