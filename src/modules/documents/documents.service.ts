@@ -1,9 +1,10 @@
 import { createHash, randomInt } from "node:crypto";
 
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
-import { approvals } from "@/modules/approvals/approvals.schema";
+import { approvals, stepInstances } from "@/modules/approvals/approvals.schema";
+import { signerProfiles, signingAuthorizations } from "@/modules/signatures/signatures.schema";
 import { departments } from "@/modules/departments/departments.schema";
 import { requestTypes } from "@/modules/request-types/request-types.schema";
 import { attachments, requestItems, requests } from "@/modules/requests/requests.schema";
@@ -312,6 +313,7 @@ type ApprovalRow = {
   actedById: string | null;
   actedByName: string | null;
   actedByRole: string | null;
+  onBehalfOfId?: string | null;
   onBehalfOfName: string | null;
   onBehalfOfRole: string | null;
   decidedAt: Date | null;
@@ -374,6 +376,15 @@ export async function createDocumentFromRequest(tx: Tx, requestId: string, optio
   if (!row) throw new Error("Không tìm thấy đơn");
   const { request } = row;
 
+  const instances = await tx
+    .select({ id: stepInstances.id, stepOrder: stepInstances.stepOrder, status: stepInstances.status, carriedFromId: stepInstances.carriedFromId })
+    .from(stepInstances)
+    .where(and(eq(stepInstances.requestId, requestId), eq(stepInstances.round, request.round)))
+    .orderBy(asc(stepInstances.stepOrder), asc(stepInstances.id));
+  const liveByStep = new Map<number, (typeof instances)[number]>();
+  for (const instance of instances) liveByStep.set(instance.stepOrder, instance);
+  const effectiveIds = [...liveByStep.values()].filter((i) => i.status === "APPROVED").map((i) => i.carriedFromId ?? i.id);
+
   const [itemRows, approvalRows, fileRows, org] = await Promise.all([
     tx.select().from(requestItems).where(eq(requestItems.requestId, requestId)).orderBy(asc(requestItems.sortOrder)),
     tx
@@ -383,6 +394,7 @@ export async function createDocumentFromRequest(tx: Tx, requestId: string, optio
         actedById: approvals.actedById,
         actedByName: actedBy.name,
         actedByRole: actedBy.role,
+        onBehalfOfId: approvals.onBehalfOfId,
         onBehalfOfName: onBehalfOf.name,
         onBehalfOfRole: onBehalfOf.role,
         decidedAt: approvals.decidedAt,
@@ -391,7 +403,13 @@ export async function createDocumentFromRequest(tx: Tx, requestId: string, optio
       .from(approvals)
       .leftJoin(actedBy, eq(actedBy.id, approvals.actedById))
       .leftJoin(onBehalfOf, eq(onBehalfOf.id, approvals.onBehalfOfId))
-      .where(and(eq(approvals.requestId, requestId), eq(approvals.result, "APPROVED"))),
+      .where(
+        and(
+          eq(approvals.requestId, requestId),
+          eq(approvals.result, "APPROVED"),
+          effectiveIds.length > 0 ? inArray(approvals.stepInstanceId, effectiveIds) : undefined,
+        ),
+      ),
     tx
       .select({ fileName: attachments.fileName })
       .from(attachments)
@@ -419,8 +437,31 @@ export async function createDocumentFromRequest(tx: Tx, requestId: string, optio
   const vatTotal = sumVnd(items.map((i) => (i.vatAmount ? BigInt(i.vatAmount) : 0n)));
   const total = subtotal + vatTotal;
 
-  const signMode: SignMode = finalStep.onBehalfOfName ? "TUQ" : "DIRECT";
-  const authorityTitle = finalStep.onBehalfOfName ? titleForRoles(finalStep.onBehalfOfRole) : null;
+  const principalId = finalStep.onBehalfOfId ?? null;
+  let signMode: SignMode = "DIRECT";
+  if (principalId) {
+    const now = new Date();
+    const [authorization] = await tx
+      .select({ id: signingAuthorizations.id })
+      .from(signingAuthorizations)
+      .where(
+        and(
+          eq(signingAuthorizations.granteeId, finalStep.actedById),
+          eq(signingAuthorizations.grantorId, principalId),
+          eq(signingAuthorizations.scope, "SIGN_ON_BEHALF"),
+          eq(signingAuthorizations.status, "ACTIVE"),
+          lte(signingAuthorizations.validFrom, now),
+          gt(signingAuthorizations.validTo, now),
+        ),
+      )
+      .limit(1);
+    if (authorization) signMode = "TUQ";
+    else {
+      const [profile] = await tx.select({ isDeputy: signerProfiles.isDeputy }).from(signerProfiles).where(eq(signerProfiles.userId, finalStep.actedById));
+      if (profile?.isDeputy) signMode = "KT";
+    }
+  }
+  const authorityTitle = signMode === "DIRECT" ? null : titleForRoles(finalStep.onBehalfOfRole);
   const signerTitle = titleForRoles(finalStep.actedByRole);
   const amountText = `${total.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".")} đồng`;
   const history = steps.map(
@@ -518,6 +559,7 @@ export async function createDocumentFromRequest(tx: Tx, requestId: string, optio
       drafterId: request.requesterId,
       signerId: finalStep.actedById,
       signMode,
+      principalId: signMode === "DIRECT" ? null : principalId,
       authorityTitle,
       signerTitle,
       requestId,

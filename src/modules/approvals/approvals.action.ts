@@ -14,6 +14,7 @@ import {
   requestCounters,
   requestFollowers,
   requestItems,
+  requestRevisions,
   requests,
   type RequestSnapshot,
 } from "@/modules/requests/requests.schema";
@@ -60,7 +61,7 @@ import {
 } from "./approvals.notify";
 import { canViewRequest, countPendingApprovals, getActorContext } from "./approvals.query";
 import { approvalLimits, approvals, requestConsultations, stepInstances } from "./approvals.schema";
-import { decideAct, draftItemsTotal, evaluateStep, planResume } from "./approvals.service";
+import { amountFromNumeric, decideAct, draftItemsTotal, evaluateStep, planResume } from "./approvals.service";
 import {
   answerConsultInput,
   approvalLimitIdInput,
@@ -484,7 +485,16 @@ export const resubmitRequest = authedProcedure
       const approvedBefore = new Map(
         live.filter((i) => i.status === "APPROVED").map((i) => [i.stepOrder, i.carriedFromId ?? i.id] as const),
       );
-      const { requiresFullReview } = await onResubmitted(tx, request.id, ctx.user.id);
+      const [previous] = await tx
+        .select({ totalAmount: requestRevisions.totalAmount })
+        .from(requestRevisions)
+        .where(eq(requestRevisions.requestId, request.id))
+        .orderBy(desc(requestRevisions.revision))
+        .limit(1);
+      const [current] = await tx.select({ totalAmount: requests.totalAmount }).from(requests).where(eq(requests.id, request.id));
+      const amountIncreased = amountFromNumeric(current?.totalAmount) > amountFromNumeric(previous?.totalAmount);
+      const finance = await onResubmitted(tx, request.id, ctx.user.id);
+      const requiresFullReview = finance.requiresFullReview || amountIncreased;
       const resumeAt =
         !requiresFullReview && returned && returned.config.resumeFrom === "RETURNING_STEP" ? returned.stepOrder : null;
       const carry = new Map(

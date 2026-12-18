@@ -306,3 +306,32 @@ test("duyệt xong sinh giấy nghỉ phép, người duyệt ký số, văn th�
   expect(issued.symbol).toMatch(/^\d+\/[A-ZĐ]+-OMF/);
   expect((await status(requestId)).status).toBe("COMPLETED");
 });
+
+test("trả lại rồi tăng số tiền thì phải duyệt lại từ đầu, không giữ bước đã duyệt", async () => {
+  const employee = await apiAs("employee");
+  const requestId = await draft(employee, "ASSET_BUY", {
+    title: `Mua màn hình tăng giá ${Date.now()}`,
+    formData: { neededBy: "2026-12-30" },
+    items: [{ name: "Màn hình 27 inch", unit: "Cái", quantity: "2", unitPrice: "7500000", vatRate: "KCT" }],
+  });
+  expect((await callAction(employee, "submitRequest", { requestId }))[1]).toBeNull();
+  const lead = await apiAs("itLead");
+  expect((await callAction(lead, "approveRequest", { approvalId: await waitingFor(requestId, "itLead") }))[1]).toBeNull();
+  const accountant = await apiAs("accountant");
+  expect(
+    (await callAction(accountant, "returnRequest", { approvalId: await waitingFor(requestId, "accountant"), comment: "Thiếu báo giá" }))[1],
+  ).toBeNull();
+
+  const [, updateError] = await callAction(employee, "updateDraft", {
+    id: requestId,
+    title: "Mua màn hình (giá mới cao hơn)",
+    reason: "Kiểm thử quy trình v2",
+    formData: { neededBy: "2026-12-30" },
+    items: [{ name: "Màn hình 27 inch", unit: "Cái", quantity: "2", unitPrice: "9000000", vatRate: "KCT" }],
+  });
+  expect(updateError).toBeNull();
+  expect((await callAction(employee, "resubmitRequest", { requestId }))[1]).toBeNull();
+  const carried = await sql`select carried_from_id from step_instances where request_id = ${requestId} and round = 2 and carried_from_id is not null`;
+  expect(carried).toHaveLength(0);
+  expect(await waitingFor(requestId, "itLead")).toBeTruthy();
+});

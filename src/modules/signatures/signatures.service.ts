@@ -37,6 +37,7 @@ import type {
   SignConsent,
   SignMode,
   SignResult,
+  SignTx,
   VerifyResult,
 } from "./signatures.contract";
 import { decryptPrivateKey, encryptPrivateKey, issueCertificate, pemToDer, WrongSecretError } from "./signatures.crypto";
@@ -425,6 +426,25 @@ async function resolvePersonalMode(signerUserId: string, mode: SignMode, onBehal
     }
     return { onBehalfOfUserId: onBehalfOfUserId ?? null, authorizationId: null, note: undefined };
   }
+  if (!onBehalfOfUserId) {
+    const now = new Date();
+    const held = await db
+      .select({ id: signingAuthorizations.id })
+      .from(signingAuthorizations)
+      .where(
+        and(
+          eq(signingAuthorizations.granteeId, signerUserId),
+          eq(signingAuthorizations.scope, "SIGN_ON_BEHALF"),
+          eq(signingAuthorizations.status, "ACTIVE"),
+          lte(signingAuthorizations.validFrom, now),
+          gt(signingAuthorizations.validTo, now),
+        ),
+      )
+      .limit(2);
+    if (held.length > 1) {
+      throw new ActionError("PRECONDITION_FAILED", "Bạn đang giữ nhiều giấy ủy quyền; văn bản phải ghi rõ ký thừa ủy quyền cho ai");
+    }
+  }
   const authorization = await activeAuthorization(signerUserId, "SIGN_ON_BEHALF", onBehalfOfUserId);
   if (!authorization) {
     throw new ActionError(
@@ -459,6 +479,10 @@ async function resolveOrganizationActor(actorUserId: string | undefined) {
   return { actorId, representative, authorizationId: authorization.id, onBehalfOfUserId: representative.userId };
 }
 
+function inTx<T>(outer: SignTx | undefined, run: (tx: SignTx) => Promise<T>) {
+  return outer ? run(outer) : db.transaction(run);
+}
+
 export async function signPdfAsPerson(input: PersonSignInput): Promise<SignResult> {
   assertSignedAt(input.appearance.signedAt);
   assertConsent(input.pdf, input.consent);
@@ -477,7 +501,7 @@ export async function signPdfAsPerson(input: PersonSignInput): Promise<SignResul
     appearance: { kind: "PERSON", appearance: { ...input.appearance, imagePng }, note: delegation.note },
   });
   const sha256 = sha256Hex(pdf);
-  const recordId = await db.transaction(async (tx) => {
+  const recordId = await inTx(input.tx, async (tx) => {
     const [record] = await tx
       .insert(signatureRecords)
       .values({
@@ -526,7 +550,7 @@ export async function signPdfAsOrganization(input: OrganizationSignInput): Promi
   });
   const sha256 = sha256Hex(pdf);
   const actor = await userActor(actorId);
-  const recordId = await db.transaction(async (tx) => {
+  const recordId = await inTx(input.tx, async (tx) => {
     const [record] = await tx
       .insert(signatureRecords)
       .values({

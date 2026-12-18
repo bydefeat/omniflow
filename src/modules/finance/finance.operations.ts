@@ -517,7 +517,8 @@ export async function prepareVoucher(tx: Tx, actor: Actor, input: VoucherInput) 
   if (problem) deny(problem);
   const amount = parseVnd(input.amount);
   if (amount <= 0n) reject("Số tiền chi phải lớn hơn 0");
-  const remaining = vnd(request.payableAmount) - (await committedAmount(tx, request.id));
+  const committed = await committedAmount(tx, request.id);
+  const remaining = vnd(request.payableAmount) - committed;
   if (amount > remaining) {
     conflict(`Số tiền ${formatVnd(amount)} vượt số còn được lập phiếu ${formatVnd(remaining > 0n ? remaining : 0n)} (phải chi ${formatVnd(vnd(request.payableAmount))})`);
   }
@@ -535,7 +536,7 @@ export async function prepareVoucher(tx: Tx, actor: Actor, input: VoucherInput) 
   const methodProblem = voucherMethodProblem({
     method: input.method,
     payeeType: input.payeeType,
-    amount,
+    amount: committed + amount,
     invoiceTotals: invoices.map((i) => vnd(i.totalAmount)),
     nonCashThreshold: parseVnd(settings.nonCashVatThreshold),
   });
@@ -823,6 +824,19 @@ export async function prepareReversal(tx: Tx, actor: Actor, voucherId: string, r
       ),
     );
   if (settled) conflict("Khoản tạm ứng liên quan đã tất toán; không hủy chi được, hãy lập đơn điều chỉnh");
+  const [settling] = await tx
+    .select({ code: requests.code })
+    .from(requestFinance)
+    .innerJoin(requests, eq(requests.id, requestFinance.requestId))
+    .where(
+      and(
+        eq(requestFinance.advanceRequestId, request.id),
+        isNull(requestFinance.linkVoidedAt),
+        sql`${requests.status}::text not in ('DRAFT', 'REJECTED', 'CANCELLED')`,
+      ),
+    )
+    .limit(1);
+  if (settling) conflict(`Khoản tạm ứng này đang được quyết toán ở đơn ${settling.code ?? "nháp"}; hủy hoặc hoàn tất quyết toán trước khi hủy chi`);
   const year = vnYear();
   const number = await nextVoucherNumber(tx, voucher.series, year);
   const code = voucherCode(voucher.series, year, number);

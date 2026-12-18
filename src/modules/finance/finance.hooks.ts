@@ -10,6 +10,7 @@ import {
   ensureRequestFinance,
   itemTotals,
   loadActor,
+  lockBudget,
   loadRequestFinance,
   loadSettings,
   loadTypeSettings,
@@ -65,6 +66,7 @@ export async function computeOverBudget(tx: Tx, requestId: string): Promise<Over
   const target = await reviewTarget(tx, request, type.kind);
   const required = target - (await reservedForRequest(tx, requestId));
   const budgetId = await resolveBudgetId(tx, request, false);
+  if (budgetId) await lockBudget(tx, budgetId);
   const [budget] = budgetId ? await tx.select().from(budgets).where(eq(budgets.id, budgetId)) : [];
   const [category] = await tx
     .select({ name: expenseCategories.name })
@@ -111,10 +113,15 @@ export async function beforeSubmitValidate(tx: Tx, requestId: string): Promise<{
   }
   if (totals.total <= 0n) fail("Tổng tiền đề nghị phải lớn hơn 0");
 
+  const invoices = await tx
+    .select()
+    .from(requestInvoices)
+    .where(and(eq(requestInvoices.requestId, requestId), isNull(requestInvoices.voidedAt)));
+  const rateDates = [today, ...invoices.map((i) => i.issueDate)];
   const rates = await tx.selectDistinct({ rate: requestItems.vatRate }).from(requestItems).where(eq(requestItems.requestId, requestId));
   for (const { rate } of rates) {
-    const problem = vatRateProblem(rate, today, settings.vatRates);
-    if (problem) fail(problem);
+    const problems = rateDates.map((date) => vatRateProblem(rate, date, settings.vatRates));
+    if (problems.every(Boolean)) fail(problems[0]!);
   }
 
   if (type.minAttachments > 0) {
@@ -125,10 +132,6 @@ export async function beforeSubmitValidate(tx: Tx, requestId: string): Promise<{
     if (files < type.minAttachments) fail(`Loại đơn này cần ít nhất ${type.minAttachments} tệp đính kèm (báo giá, chứng từ)`);
   }
 
-  const invoices = await tx
-    .select()
-    .from(requestInvoices)
-    .where(and(eq(requestInvoices.requestId, requestId), isNull(requestInvoices.voidedAt)));
   if (type.requireInvoices) {
     const problem = invoiceTotalProblem(
       invoices.map((i) => vnd(i.totalAmount)),

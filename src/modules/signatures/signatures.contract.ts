@@ -1,3 +1,7 @@
+import type { db } from "@/shared/libs/db.lib";
+
+export type SignTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
 export type SignatureSlot = {
   name: string;
   page: number;
@@ -28,6 +32,7 @@ export type PersonSignInput = {
   reason: string;
   onBehalfOfUserId?: string;
   consent?: SignConsent;
+  tx?: SignTx;
 };
 
 export type OrganizationSignInput = {
@@ -37,6 +42,7 @@ export type OrganizationSignInput = {
   reason: string;
   actorUserId?: string;
   consent?: SignConsent;
+  tx?: SignTx;
 };
 
 export type SignResult = {

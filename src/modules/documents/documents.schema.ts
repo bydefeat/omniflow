@@ -69,6 +69,7 @@ export const documentRegisters = pgTable(
   },
   (t) => [
     uniqueIndex().on(t.year, t.direction, t.code),
+    uniqueIndex("document_registers_one_out_per_year").on(t.year).where(sql`${t.direction} = 'OUT'`),
     check("document_registers_last_number_non_negative", sql`${t.lastNumber} >= 0`),
   ],
 );
@@ -148,6 +149,7 @@ export const outgoingDocuments = pgTable(
       .notNull()
       .references(() => user.id),
     signMode: signMode().notNull().default("DIRECT"),
+    principalId: text().references(() => user.id),
     authorityTitle: varchar({ length: 150 }),
     signerTitle: varchar({ length: 150 }).notNull(),
     requestId: text()

@@ -186,8 +186,14 @@ export async function syncReservation(tx: Tx, request: LockedRequest, target: Vn
   if (!budgetId) return { before: current, after: current, budgetId: null };
   await ensureRequestFinance(tx, request.id);
   await tx.update(requestFinance).set({ budgetId }).where(eq(requestFinance.requestId, request.id));
-  await lockBudget(tx, budgetId);
+  const budget = await lockBudget(tx, budgetId);
   const delta = target - current;
+  if (delta > 0n && budget.plan - budget.reserved - budget.consumed < delta) {
+    const type = await loadTypeSettings(tx, request.requestTypeId);
+    if (type?.overBudgetPolicy === "BLOCK") {
+      throw new ActionError("CONFLICT", "Ngân sách vừa được đơn khác sử dụng, không còn đủ cho đơn này. Vui lòng tải lại và kiểm tra.");
+    }
+  }
   if (delta !== 0n) {
     await postEntry(tx, budgetId, {
       entryType: delta > 0n ? "RESERVE" : "RELEASE",

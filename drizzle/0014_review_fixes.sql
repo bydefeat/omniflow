@@ -1,0 +1,3 @@
+ALTER TABLE "outgoing_documents" ADD COLUMN "principal_id" text;--> statement-breakpoint
+ALTER TABLE "outgoing_documents" ADD CONSTRAINT "outgoing_documents_principal_id_user_id_fk" FOREIGN KEY ("principal_id") REFERENCES "public"."user"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+CREATE UNIQUE INDEX "document_registers_one_out_per_year" ON "document_registers" USING btree ("year") WHERE "document_registers"."direction" = 'OUT';

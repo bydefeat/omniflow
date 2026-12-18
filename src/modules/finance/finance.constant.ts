@@ -163,10 +163,11 @@ export const FINANCE_SETTING_DEFINITIONS: SettingDefinition[] = [
       { rate: "0", validFrom: null, validTo: null },
       { rate: "5", validFrom: null, validTo: null },
       { rate: "10", validFrom: null, validTo: null },
-      { rate: "8", validFrom: "2025-07-01", validTo: "2026-12-31" },
+      { rate: "8", validFrom: "2022-02-01", validTo: "2022-12-31" },
+      { rate: "8", validFrom: "2023-07-01", validTo: "2026-12-31" },
       { rate: "KCT", validFrom: null, validTo: null },
     ],
-    legalBasis: "Luật Thuế GTGT 48/2024/QH15 Điều 9; Nghị quyết 204/2025/QH15 (giảm còn 8% đến hết 31/12/2026)",
+    legalBasis: "Luật Thuế GTGT 48/2024/QH15 Điều 9; giảm còn 8% theo NQ 43/2022, 101/2023, 110/2023, 142/2024, 174/2024, 204/2025/QH15 (đến hết 31/12/2026); thuế suất áp theo ngày lập hóa đơn",
     needsConfirmation: "Chưa có văn bản gia hạn mức 8% sang năm 2027; kiểm tra lại sau 31/12/2026",
   },
   {

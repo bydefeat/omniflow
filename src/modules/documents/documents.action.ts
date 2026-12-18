@@ -180,6 +180,7 @@ export const saveOutgoingDraft = authedProcedure
         const doc = await lockOutgoing(tx, id);
         expectStatus(doc, "DRAFT");
         if (doc.drafterId !== me.id) throw new ActionError("FORBIDDEN", "Chỉ người soạn được sửa dự thảo");
+        if (doc.requestId) throw new ActionError("FORBIDDEN", GENERATED_LOCKED);
         await tx.update(outgoingDocuments).set(values).where(eq(outgoingDocuments.id, id));
         await tx.delete(documentDistributions).where(eq(documentDistributions.documentId, id));
       } else {
@@ -203,6 +204,9 @@ export const saveOutgoingDraft = authedProcedure
     });
   });
 
+const GENERATED_LOCKED =
+  "Văn bản sinh tự động từ đơn đã duyệt: nội dung và số tiền lấy đúng theo đơn, không sửa hay trả lại được. Nếu thông tin sai, đừng ký và báo quản trị viên xử lý.";
+
 export const uploadOutgoingFile = authedProcedure
   .createServerAction()
   .input(uploadDraftInput, { type: "formData" })
@@ -222,6 +226,7 @@ export const uploadOutgoingFile = authedProcedure
       const doc = await lockOutgoing(tx, input.id);
       expectStatus(doc, "DRAFT");
       if (doc.drafterId !== me.id) throw new ActionError("FORBIDDEN", "Chỉ người soạn được tải lên tệp dự thảo");
+      if (doc.requestId) throw new ActionError("FORBIDDEN", GENERATED_LOCKED);
       const sourceKey = await saveFile(original);
       await tx.update(outgoingDocuments).set({ uploaded: true }).where(eq(outgoingDocuments.id, doc.id));
       const version = await storeVersion(tx, {
@@ -305,6 +310,7 @@ export const returnOutgoing = authedProcedure
     await db.transaction(async (tx) => {
       const doc = await lockOutgoing(tx, input.id);
       expectStatus(doc, "REVIEWING", "FORMAT_CHECK", "SIGNING");
+      if (doc.requestId) throw new ActionError("UNPROCESSABLE_CONTENT", GENERATED_LOCKED);
       const allowed =
         (doc.status === "REVIEWING" && doc.reviewerId === me.id) ||
         (doc.status === "FORMAT_CHECK" && hasRole(me.role, CLERK_ROLE)) ||
@@ -340,6 +346,8 @@ export const signOutgoing = authedProcedure
         slot,
         signerUserId: me.id,
         pin: input.pin,
+        onBehalfOfUserId: doc.principalId ?? undefined,
+        tx,
         appearance: { signerName: me.name, title: signerLines(doc.signMode, doc.authorityTitle, doc.signerTitle).join(" "), mode: doc.signMode, signedAt },
         reason: `Ký ban hành ${DOCUMENT_KIND_META[doc.kind].label.toLowerCase()}: ${doc.subject}`.slice(0, 200),
       });
@@ -398,6 +406,7 @@ export const issueOutgoing = authedProcedure
         slot,
         reason: `Cấp số ${symbol}, phát hành ngày ${formatPlaceDate(org.place, issuedAt).split(", ")[1]}`,
         actorUserId: me.id,
+        tx,
       });
       const stored = await storeVersion(tx, {
         documentId: doc.id,
@@ -756,7 +765,14 @@ export const createRegister = authedProcedure
       .insert(documentRegisters)
       .values(input)
       .catch((error) => {
-        if (pgErrorCode(error) === PG_ERRORS.UNIQUE) throw new ActionError("CONFLICT", "Mã sổ đã tồn tại trong năm này");
+        if (pgErrorCode(error) === PG_ERRORS.UNIQUE) {
+          throw new ActionError(
+            "CONFLICT",
+            input.direction === "OUT"
+              ? "Mỗi năm chỉ có một sổ văn bản đi để số văn bản liên tục theo năm (Nghị định 30/2020)"
+              : "Mã sổ đã tồn tại trong năm này",
+          );
+        }
         throw error;
       });
   });
