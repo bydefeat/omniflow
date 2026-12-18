@@ -5,7 +5,7 @@ import type { FormField } from "@/modules/request-types/request-types.validation
 import { user } from "@/modules/users/users.schema";
 import { db } from "@/shared/libs/db.lib";
 
-import { LEAVE_FORM_KEYS, LEAVE_KINDS } from "./leave.constant";
+import { LEAVE_FORM_KEYS, LEAVE_HALF_FIELDS, LEAVE_KINDS } from "./leave.constant";
 import { holidays } from "./leave.schema";
 
 const VIETNAM_HOLIDAYS: { date: string; name: string; confirmed: boolean }[] = [
@@ -52,13 +52,15 @@ export async function seedHolidays() {
 }
 
 function upgradeLeaveForm(fields: FormField[]): FormField[] {
-  return fields.map((field) => {
+  const missingHalves = LEAVE_HALF_FIELDS.filter((half) => !fields.some((f) => f.key === half.key));
+  return fields.flatMap((field) => {
     if (field.key === LEAVE_FORM_KEYS.kind && field.type === "select") {
       const options = [...new Set([...(field.options ?? []), ...LEAVE_KINDS.map((k) => k.value)])];
-      return { ...field, options };
+      return [{ ...field, options }];
     }
-    if (field.key === LEAVE_FORM_KEYS.handover && field.type === "text") return { ...field, type: "user" };
-    return field;
+    if (field.key === LEAVE_FORM_KEYS.handover && field.type === "text") return [{ ...field, type: "user" }];
+    if (field.key === LEAVE_FORM_KEYS.dates) return [field, ...missingHalves];
+    return [field];
   });
 }
 

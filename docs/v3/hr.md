@@ -9,13 +9,41 @@ Phần này đưa vào hệ thống các quy định về ngày phép, giờ là
 | Quy tắc | Cách hệ thống làm |
 |---|---|
 | 12 ngày làm việc/năm trong điều kiện bình thường (Điều 113.1.a) | Mặc định 12 ngày. Ngành nặng nhọc (14, 16 ngày) thì quản trị viên nhập tay số ngày được hưởng |
-| Cứ đủ 05 năm làm việc được thêm 01 ngày (Điều 114) | Thâm niên tính theo ngày vào làm (`user.hired_on`), số năm đủ tính đến 31/12 của năm xét phép |
+| Cứ đủ 05 năm làm việc được thêm 01 ngày (Điều 114) | Thâm niên tính theo ngày vào làm (`user.hired_on`), số tháng đủ tính đến 31/12 của năm xét phép, trừ thời gian nghỉ không được tính là thời gian làm việc (mục "Thời gian nghỉ không tính là thời gian làm việc" bên dưới) |
 | Làm việc chưa đủ 12 tháng thì tính theo tỷ lệ số tháng (Điều 113.2, NĐ 145 Điều 66) | Người vào làm trong năm: số ngày = (12 + thâm niên) × số tháng / 12, làm tròn. Tháng vào làm được tính là một tháng nếu vào từ ngày 15 trở về trước (tương ứng mức ≥ 50% ngày làm việc của tháng) |
 | Ngày phép không dùng hết có thể chuyển sang năm sau theo thỏa thuận (Điều 113.3) | Cột "Chuyển từ năm trước" do quản trị viên nhập |
 | Ngày nghỉ lễ, nghỉ hằng tuần không tính vào ngày phép | Chỉ đếm ngày làm việc: thứ Hai đến thứ Sáu, trừ các ngày trong bảng `holidays` |
 
+### Thời gian nghỉ không tính là thời gian làm việc (NĐ 145/2020 Điều 65)
+
+Điều 65 NĐ 145/2020 liệt kê các khoảng thời gian **được coi là thời gian làm việc** để tính ngày nghỉ hằng năm. Trong đó có:
+
+- Khoản 4: thời gian nghỉ việc không hưởng lương nếu được người sử dụng lao động đồng ý, **cộng dồn không quá 01 tháng trong 01 năm**.
+- Khoản 6: thời gian nghỉ do ốm đau, **cộng dồn không quá 02 tháng trong 01 năm**.
+
+Cách hiểu mà hệ thống áp dụng: phần vượt các mức trên không phải là thời gian làm việc. Vì vậy phần vượt (1) không được tính vào số tháng làm việc của năm khi tính phép theo tỷ lệ (Điều 113.2, NĐ 145 Điều 66), và (2) không được tính vào thâm niên để cộng ngày phép theo Điều 114.
+
+Cách tính, nằm trong hàm thuần `excludedMonths` và `annualEntitlement` (`leave.service.ts`, có kiểm thử đơn vị):
+
+- Chỉ lấy đơn đã duyệt bước cuối (`leave_records.status = APPROVED`) loại "Nghỉ việc riêng" (không lương) và "Nghỉ ốm". Số ngày cộng theo năm của ngày bắt đầu nghỉ.
+- 01 tháng = 22 ngày làm việc (hằng số `MONTH_WORKING_DAYS`, lịch thứ Hai đến thứ Sáu). Mức được tính là thời gian làm việc: nghỉ không lương 22 ngày/năm, nghỉ ốm 44 ngày/năm.
+- Số tháng bị loại của một năm = (số ngày vượt mức) / 22, có thể là số lẻ.
+- Thâm niên (số năm đủ) = (số tháng đủ từ ngày vào làm đến 31/12 năm xét − tổng số tháng bị loại của năm xét và các năm trước) / 12, làm tròn xuống.
+- Ngày phép được hưởng của năm = (12 + thâm niên/5) × (số tháng làm việc trong năm − số tháng bị loại của năm đó) / 12, làm tròn.
+- Ví dụ: vào làm 31/12/2021, năm 2025 nghỉ không lương 44 ngày (vượt 22 ngày, tức 1 tháng). Năm 2025 được 12 × 11/12 = 11 ngày (làm tròn thành 11). Năm 2026 thâm niên còn 59 tháng (chưa đủ 5 năm) nên được 12 ngày, không phải 13.
+- Ngày phép được hưởng do quản trị viên nhập tay (ghi đè) thì không tự giảm.
+
 **Số dư** = được hưởng + chuyển từ năm trước + điều chỉnh − đã nghỉ (đơn đã duyệt).
 **Khả dụng khi gửi đơn** = số dư − số ngày của các đơn khác đang chờ duyệt. Hai đơn cùng chờ duyệt nên không thể cùng được duyệt vượt số dư.
+
+### Nghỉ nửa ngày
+
+- Biểu mẫu LEAVE có thêm hai trường không bắt buộc: "Ngày đầu nghỉ từ" (Buổi sáng / Buổi chiều) và "Ngày cuối nghỉ đến hết" (Buổi chiều / Buổi sáng). Bỏ trống nghĩa là nghỉ cả ngày, nên đơn cũ và đơn nghỉ cả ngày không đổi.
+- Số ngày = số ngày làm việc trong khoảng, trừ 0,5 nếu ngày đầu bắt đầu từ buổi chiều và trừ 0,5 nếu ngày cuối chỉ nghỉ buổi sáng (chỉ trừ khi ngày đó là ngày làm việc). Nghỉ một ngày thì chọn "Buổi chiều" ở trường đầu để nghỉ chiều, hoặc "Buổi sáng" ở trường cuối để nghỉ sáng. Chọn cả hai trong cùng một ngày thì bị chặn.
+- Trùng lịch xét theo buổi: nghỉ sáng ngày X và nghỉ chiều ngày X là hai đơn hợp lệ.
+- Số dư, giới hạn Điều 115 (ví dụ kết hôn 3 ngày thì 3,5 ngày bị chặn), thông báo "Còn X ngày phép", chi tiết đơn, trang quản trị và giấy nghỉ phép đều hiển thị số lẻ 0,5 theo dấu phẩy, ví dụ "(2,5 ngày làm việc)". Giấy nghỉ phép ghi rõ buổi, ví dụ "từ chiều ngày 12/04/2027 đến hết ngày 13/04/2027".
+- Ủy quyền duyệt thay tự tạo vẫn tính theo cả ngày (từ 00:00 ngày đầu đến 24:00 ngày cuối).
+- Số ngày được hưởng, chuyển năm, điều chỉnh do quản trị viên nhập vẫn là số nguyên.
 
 ### Vòng đời đơn nghỉ (sổ `leave_records`)
 
@@ -24,7 +52,8 @@ Phần này đưa vào hệ thống các quy định về ngày phép, giờ là
 | Gửi hoặc trình lại | Kiểm tra số dư, trùng lịch, giới hạn loại nghỉ, người nhận bàn giao. Ghi dòng `PENDING` với số ngày làm việc tính tại thời điểm gửi |
 | Duyệt bước cuối | Dòng chuyển sang `APPROVED`, tức là đã trừ phép |
 | Từ chối, trả lại, rút về, hủy | Xóa dòng, ngày phép được hoàn lại |
-| Hủy đơn đã duyệt (nút "Hủy kỳ nghỉ") | Chỉ người đề xuất được hủy và chỉ trước ngày bắt đầu nghỉ. Đơn chuyển sang `CANCELLED`, ngày phép được hoàn lại, ủy quyền tự tạo bị hủy, người đã duyệt nhận thông báo. Nếu kỳ nghỉ đã bắt đầu thì phải liên hệ nhân sự để điều chỉnh |
+| Hủy đơn đã duyệt, giấy nghỉ phép chưa ban hành (nút "Hủy kỳ nghỉ") | Chỉ người đề xuất được hủy và chỉ trước ngày bắt đầu nghỉ. Đơn chuyển sang `CANCELLED`, giấy nghỉ phép chưa ban hành bị hủy, ngày phép được hoàn lại, ủy quyền tự tạo bị hủy, người đã duyệt nhận thông báo. Nếu kỳ nghỉ đã bắt đầu thì phải liên hệ nhân sự để điều chỉnh |
+| Xin hủy đơn đã hoàn thành, giấy nghỉ phép đã ban hành (nút "Xin hủy kỳ nghỉ") | Người đề xuất gửi lý do, chỉ trước ngày bắt đầu nghỉ. Dòng sổ ghi `cancel_requested_at`, `cancel_reason`. Người duyệt bước cuối và trưởng phòng của người đề xuất nhận thông báo. Một trong hai người vào trang duyệt đơn và chọn: **Đồng ý hủy kỳ nghỉ** thì giấy nghỉ phép đã ban hành bị thu hồi (trạng thái `RECALLED`, lý do thu hồi ghi tên người xác nhận và lý do hủy; văn bản đến nội bộ sinh từ giấy cũng bị thu hồi), đơn chuyển sang `CANCELLED`, ngày phép được hoàn lại, ủy quyền tự tạo bị hủy, người đề xuất và người theo dõi nhận thông báo. **Không đồng ý hủy** (bắt buộc ghi lý do) thì xóa yêu cầu hủy và báo người đề xuất. Mọi bước ghi nhật ký quản trị (`LEAVE_CANCEL_REQUESTED`, `LEAVE_CANCEL_CONFIRMED`, `LEAVE_CANCEL_REJECTED`). Nếu kỳ nghỉ đã bắt đầu thì không đồng ý hủy được nữa |
 
 Số ngày được lưu vào sổ lúc gửi đơn. Vì vậy nếu sau đó quản trị viên sửa lịch nghỉ lễ thì các đơn đã gửi không bị tính lại.
 
@@ -46,7 +75,7 @@ Mọi loại nghỉ của cùng một người đều không được trùng ng�
 - Biểu mẫu tạo đơn: khi chọn loại đơn có trường `leaveKind` và `leaveDates`, biểu mẫu hiện "Còn X ngày phép năm Y" cùng số ngày làm việc của đơn và báo lỗi ngay nếu vượt số dư.
 - Chi tiết đơn (của người đề xuất và của người duyệt): loại nghỉ, số ngày làm việc và số dư hiện tại của người đề xuất.
 - Trang Tổng quan và Hồ sơ của nhân viên có thẻ "Ngày phép năm".
-- Giấy nghỉ phép (GIAY_NGHI_PHEP) ghi "(N ngày làm việc)" và họ tên người nhận bàn giao.
+- Giấy nghỉ phép (GIAY_NGHI_PHEP) ghi khoảng nghỉ theo buổi, "(N ngày làm việc)" và họ tên người nhận bàn giao.
 - Quản trị → Nghỉ phép & ngày lễ: xem số dư theo năm; sửa ngày vào làm, số ngày được hưởng (ghi đè cách tính theo luật), số ngày chuyển, điều chỉnh ±; quản lý ngày nghỉ lễ. Mọi thay đổi đều ghi nhật ký quản trị.
 
 ## 2. Ngày nghỉ lễ (bảng `holidays`)
@@ -84,9 +113,19 @@ Mọi loại nghỉ của cùng một người đều không được trùng ng�
   - Tối đa 40 giờ/tháng và 200 giờ/năm.
   - Số giờ đã có gồm đơn đã duyệt, đã hoàn thành và đang chờ duyệt của cùng người. Tính cả đơn đang chờ để hai đơn gửi cùng lúc không thể cùng được duyệt vượt trần.
 
-## 6. Điểm còn hạn chế
+## 6. Thay đổi cơ sở dữ liệu (bảng `leave_records`)
 
-- Chưa hỗ trợ nghỉ nửa ngày. Số ngày phép là số nguyên.
-- Thâm niên tính từ một ngày vào làm duy nhất. Thời gian nghỉ không lương quá giới hạn của Điều 65 NĐ 145 chưa được trừ khỏi thâm niên.
-- Đơn đã ở trạng thái Hoàn thành (giấy nghỉ phép đã ban hành) không tự hủy được. Văn thư thu hồi giấy nghỉ phép rồi nhân sự điều chỉnh số dư.
+| Thay đổi | Ý nghĩa |
+|---|---|
+| `days` đổi từ `integer` sang `numeric(4,1)`, thêm ràng buộc `leave_records_days_half_step` (`days * 2 = trunc(days * 2)`) | Số ngày theo bước 0,5 |
+| Thêm `starts_afternoon boolean not null default false`, `ends_morning boolean not null default false` | Ngày đầu nghỉ từ buổi chiều, ngày cuối chỉ nghỉ buổi sáng |
+| Thêm `cancel_requested_at timestamptz`, `cancel_reason varchar(500)`, ràng buộc `leave_records_cancel_reason` (hai cột cùng có hoặc cùng trống) | Yêu cầu hủy kỳ nghỉ đã cấp giấy đang chờ xác nhận |
+
+Không cần chuyển dữ liệu: số nguyên cũ đổi sang `numeric` giữ nguyên giá trị, các cột mới có giá trị mặc định là nghỉ cả ngày và không có yêu cầu hủy. Seed tự thêm hai trường chọn buổi vào biểu mẫu LEAVE ở cơ sở dữ liệu cũ (chèn sau trường "Thời gian nghỉ", chạy lại nhiều lần không thêm trùng).
+
+## 7. Điểm còn hạn chế
+
+- Thâm niên vẫn tính từ một ngày vào làm duy nhất; chưa cộng thời gian làm việc ở nơi khác hay thời gian học nghề, thử việc (Điều 65 khoản 1, 2). Chưa có loại nghỉ tai nạn lao động, bệnh nghề nghiệp (khoản 5, giới hạn 6 tháng).
+- Đơn nghỉ không lương hoặc nghỉ ốm trải qua hai năm được cộng hết vào năm của ngày bắt đầu khi xét Điều 65.
+- Hủy một phần kỳ nghỉ (rút ngắn) chưa làm: phải hủy cả kỳ rồi gửi đơn mới.
 - Đơn nghỉ đã gửi trước khi nâng cấp chưa có dòng sổ. Khi đơn đó được duyệt, hệ thống ghi sổ mà không chặn.

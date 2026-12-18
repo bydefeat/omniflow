@@ -12,9 +12,9 @@ export function LeaveBalanceCard({ balance }: { balance: Balance }) {
       extra={<Link href="/workspace/requests/new">Xin nghỉ phép</Link>}
     >
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-        <Statistic title="Còn lại" value={balance.remaining} suffix="ngày" />
-        <Statistic title="Đang chờ duyệt" value={balance.pending} suffix="ngày" />
-        <Statistic title="Đã nghỉ" value={balance.used} suffix="ngày" />
+        <Statistic title="Còn lại" value={balance.remaining} decimalSeparator="," suffix="ngày" />
+        <Statistic title="Đang chờ duyệt" value={balance.pending} decimalSeparator="," suffix="ngày" />
+        <Statistic title="Đã nghỉ" value={balance.used} decimalSeparator="," suffix="ngày" />
         <Statistic
           title="Được hưởng"
           value={balance.entitled + balance.carried + balance.adjustment}

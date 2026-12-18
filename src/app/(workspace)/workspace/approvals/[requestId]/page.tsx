@@ -19,7 +19,7 @@ import { RequestDetail } from "@/modules/requests/components/request-detail";
 import { getRequestDetail } from "@/modules/requests/requests.query";
 import { listUserOptions } from "@/modules/users/users.query";
 import { FinanceLink } from "@/modules/finance/components/finance-link";
-import { RequestLeaveInfo } from "@/modules/leave/components/request-leave-info";
+import { LeaveCancelDecision, RequestLeaveInfo } from "@/modules/leave/components/request-leave-info";
 import { getRequestLeave } from "@/modules/leave/leave.query";
 import { RequestLinks } from "@/modules/finance/components/request-links";
 import { getRequestLinks, hasFinanceSettings } from "@/modules/finance/finance.query";
@@ -60,6 +60,11 @@ export default async function ApprovalDetailPage({ params }: PageProps<"/workspa
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="min-w-0 space-y-6 lg:col-span-2">
           {leave && <RequestLeaveInfo leave={leave} owner={false} />}
+          {leave?.cancelConfirmerIds.includes(user.id) && (
+            <div data-print-hidden>
+              <LeaveCancelDecision requestId={request.id} />
+            </div>
+          )}
           <RequestDetail request={request} />
           {actionable && (
             <div data-print-hidden>

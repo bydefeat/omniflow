@@ -1,13 +1,21 @@
+import { formatDate } from "@/shared/libs/format.lib";
+import { countWorkingDays, type HolidaySet, isWorkingDay } from "@/shared/libs/work-calendar.lib";
+
 import {
   BASE_ANNUAL_DAYS,
+  COUNTED_ABSENCE_MONTHS,
+  HALF_DAY,
   LEAVE_FORM_KEYS,
   LEAVE_KINDS,
+  MONTH_WORKING_DAYS,
   OVERTIME_FORM_KEYS,
   OVERTIME_LIMITS,
   SENIORITY_STEP_YEARS,
 } from "./leave.constant";
 
-export type LeaveInput = { kind: string; from: string; to: string; handoverId: string | null };
+export type LeavePeriod = { from: string; to: string; startsAfternoon?: boolean; endsMorning?: boolean };
+
+export type LeaveInput = LeavePeriod & { kind: string; startsAfternoon: boolean; endsMorning: boolean; handoverId: string | null };
 
 export type OvertimeInput = { date: string; from: string; to: string };
 
@@ -18,7 +26,34 @@ export function readLeave(formData: Record<string, unknown>): LeaveInput | null 
   const [from, to] = dates;
   if (typeof from !== "string" || typeof to !== "string") return null;
   const handover = formData[LEAVE_FORM_KEYS.handover];
-  return { kind, from, to, handoverId: typeof handover === "string" && handover ? handover : null };
+  return {
+    kind,
+    from,
+    to,
+    startsAfternoon: formData[LEAVE_FORM_KEYS.startHalf] === HALF_DAY.afternoon,
+    endsMorning: formData[LEAVE_FORM_KEYS.endHalf] === HALF_DAY.morning,
+    handoverId: typeof handover === "string" && handover ? handover : null,
+  };
+}
+
+export function leaveDays(leave: LeavePeriod, holidays: HolidaySet) {
+  if (leave.from > leave.to) return 0;
+  const half = (flag: boolean | undefined, date: string) => (flag && isWorkingDay(date, holidays) ? 0.5 : 0);
+  const days = countWorkingDays(leave.from, leave.to, holidays) - half(leave.startsAfternoon, leave.from) - half(leave.endsMorning, leave.to);
+  return Math.max(0, days);
+}
+
+export function formatDays(days: number) {
+  return String(days).replace(".", ",");
+}
+
+export function leavePeriodText(leave: LeavePeriod) {
+  const from = formatDate(leave.from);
+  const to = formatDate(leave.to);
+  if (leave.from === leave.to && (leave.startsAfternoon || leave.endsMorning)) {
+    return `buổi ${leave.startsAfternoon ? "chiều" : "sáng"} ngày ${from}`;
+  }
+  return `từ ${leave.startsAfternoon ? "chiều " : ""}ngày ${from} đến hết ${leave.endsMorning ? "buổi sáng " : ""}ngày ${to}`;
 }
 
 export function readOvertime(formData: Record<string, unknown>): OvertimeInput | null {
@@ -33,20 +68,40 @@ export function leaveKindOf(kind: string) {
   return LEAVE_KINDS.find((k) => k.value === kind) ?? { value: kind, annual: false, maxDays: null };
 }
 
-export function fullYearsBetween(from: string, to: string) {
+export function fullMonthsBetween(from: string, to: string) {
   const [fy, fm, fd] = from.split("-").map(Number);
   const [ty, tm, td] = to.split("-").map(Number);
-  return ty - fy - (tm < fm || (tm === fm && td < fd) ? 1 : 0);
+  return (ty - fy) * 12 + tm - fm - (td < fd ? 1 : 0);
 }
 
-export function annualEntitlement(hiredOn: string | null, year: number) {
-  if (!hiredOn) return BASE_ANNUAL_DAYS;
-  const [hy, hm, hd] = hiredOn.split("-").map(Number);
+export type Absence = { year: number; kind: string; days: number };
+
+export function excludedMonths(absences: Absence[], year: number) {
+  const totals = new Map<string, number>();
+  for (const a of absences) {
+    if (a.year > year || !(a.kind in COUNTED_ABSENCE_MONTHS)) continue;
+    const key = `${a.year}|${a.kind}`;
+    totals.set(key, (totals.get(key) ?? 0) + a.days);
+  }
+  let total = 0;
+  let inYear = 0;
+  for (const [key, days] of totals) {
+    const [y, kind] = key.split("|");
+    const excess = Math.max(0, days - COUNTED_ABSENCE_MONTHS[kind] * MONTH_WORKING_DAYS) / MONTH_WORKING_DAYS;
+    total += excess;
+    if (Number(y) === year) inYear += excess;
+  }
+  return { total, inYear };
+}
+
+export function annualEntitlement(hiredOn: string | null, year: number, absences: Absence[] = []) {
+  const excluded = excludedMonths(absences, year);
+  const [hy, hm, hd] = hiredOn ? hiredOn.split("-").map(Number) : [0, 1, 1];
   if (hy > year) return 0;
-  const yearly = BASE_ANNUAL_DAYS + Math.floor(Math.max(0, fullYearsBetween(hiredOn, `${year}-12-31`)) / SENIORITY_STEP_YEARS);
-  if (hy < year) return yearly;
-  const months = 12 - hm + (hd <= 15 ? 1 : 0);
-  return Math.round((yearly * months) / 12);
+  const tenureMonths = hiredOn ? fullMonthsBetween(hiredOn, `${year}-12-31`) - excluded.total : 0;
+  const yearly = BASE_ANNUAL_DAYS + Math.floor(Math.max(0, Math.floor(tenureMonths / 12)) / SENIORITY_STEP_YEARS);
+  const months = hy < year ? 12 : 12 - hm + (hd <= 15 ? 1 : 0);
+  return Math.round((yearly * Math.max(0, months - excluded.inYear)) / 12);
 }
 
 export type Balance = {
@@ -65,24 +120,33 @@ export function computeBalance(input: Omit<Balance, "remaining" | "available">):
   return { ...input, remaining, available: remaining - input.pending };
 }
 
-export function leaveProblem(input: { kind: string; from: string; to: string; workingDays: number; available: number }) {
+export function leaveProblem(input: LeavePeriod & { kind: string; workingDays: number; available: number }) {
   const kind = leaveKindOf(input.kind);
   if (input.from > input.to) return "Ngày kết thúc phải sau ngày bắt đầu";
+  if (input.from === input.to && input.startsAfternoon && input.endsMorning) {
+    return "Nghỉ trong một ngày thì không thể vừa bắt đầu từ buổi chiều vừa kết thúc hết buổi sáng";
+  }
   if (input.workingDays === 0) return "Khoảng thời gian nghỉ không có ngày làm việc nào (toàn ngày nghỉ cuối tuần hoặc ngày lễ)";
   if (kind.maxDays !== null && input.workingDays > kind.maxDays) {
-    return `${kind.value} tối đa ${kind.maxDays} ngày làm việc theo Điều 115 Bộ luật Lao động; đơn đang xin ${input.workingDays} ngày`;
+    return `${kind.value} tối đa ${kind.maxDays} ngày làm việc theo Điều 115 Bộ luật Lao động; đơn đang xin ${formatDays(input.workingDays)} ngày`;
   }
   if (kind.annual && input.from.slice(0, 4) !== input.to.slice(0, 4)) {
     return "Nghỉ phép năm trải qua hai năm, vui lòng tách thành hai đơn theo từng năm";
   }
   if (kind.annual && input.workingDays > input.available) {
-    return `Không đủ ngày phép năm: còn ${Math.max(0, input.available)} ngày có thể dùng, đơn cần ${input.workingDays} ngày làm việc`;
+    return `Không đủ ngày phép năm: còn ${formatDays(Math.max(0, input.available))} ngày có thể dùng, đơn cần ${formatDays(input.workingDays)} ngày làm việc`;
   }
   return null;
 }
 
-export function rangesOverlap(a: { from: string; to: string }, b: { from: string; to: string }) {
-  return a.from <= b.to && b.from <= a.to;
+function halfSlots(p: LeavePeriod) {
+  return { start: `${p.from}${p.startsAfternoon ? "b" : "a"}`, end: `${p.to}${p.endsMorning ? "a" : "b"}` };
+}
+
+export function rangesOverlap(a: LeavePeriod, b: LeavePeriod) {
+  const x = halfSlots(a);
+  const y = halfSlots(b);
+  return x.start <= y.end && y.start <= x.end;
 }
 
 const TIME = /^([01]\d|2[0-3]):([0-5]\d)$/;

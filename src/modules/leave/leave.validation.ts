@@ -30,5 +30,13 @@ export const cancelLeaveInput = z.object({
   reason: z.string().trim().min(1, "Vui lòng nhập lý do hủy").max(500),
 });
 
+export const decideLeaveCancelInput = z
+  .object({
+    requestId: z.string().min(1),
+    accept: z.boolean(),
+    comment: z.string().trim().max(500).optional(),
+  })
+  .refine((v) => v.accept || Boolean(v.comment), { message: "Vui lòng nhập lý do không đồng ý hủy", path: ["comment"] });
+
 export type LeaveBalanceInput = z.input<typeof leaveBalanceInput>;
 export type HolidayInput = z.input<typeof holidayInput>;

@@ -1,12 +1,15 @@
-import { and, asc, eq, gte, lte, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lte, ne, sql } from "drizzle-orm";
 
+import { approvals } from "@/modules/approvals/approvals.schema";
+import { departments } from "@/modules/departments/departments.schema";
 import { requests } from "@/modules/requests/requests.schema";
 import { user } from "@/modules/users/users.schema";
 import { db } from "@/shared/libs/db.lib";
 import { type HolidaySet, vnDateOf } from "@/shared/libs/work-calendar.lib";
 
+import { COUNTED_ABSENCE_MONTHS } from "./leave.constant";
 import { holidays, leaveBalances, leaveRecords } from "./leave.schema";
-import { annualEntitlement, type Balance, computeBalance } from "./leave.service";
+import { type Absence, annualEntitlement, type Balance, computeBalance } from "./leave.service";
 
 type Reader = Pick<typeof db, "select">;
 
@@ -25,13 +28,32 @@ export async function listHolidays(year: number) {
 
 export type HolidayRow = Awaited<ReturnType<typeof listHolidays>>[number];
 
+async function loadAbsences(ex: Reader, userId?: string): Promise<(Absence & { userId: string })[]> {
+  return ex
+    .select({
+      userId: leaveRecords.userId,
+      year: leaveRecords.year,
+      kind: leaveRecords.kind,
+      days: sql<number>`sum(${leaveRecords.days})`.mapWith(Number),
+    })
+    .from(leaveRecords)
+    .where(
+      and(
+        eq(leaveRecords.status, "APPROVED"),
+        inArray(leaveRecords.kind, Object.keys(COUNTED_ABSENCE_MONTHS)),
+        userId ? eq(leaveRecords.userId, userId) : undefined,
+      ),
+    )
+    .groupBy(leaveRecords.userId, leaveRecords.year, leaveRecords.kind);
+}
+
 export async function getLeaveBalance(
   ex: Reader,
   userId: string,
   year: number,
   options: { excludeRequestId?: string } = {},
 ): Promise<Balance & { hiredOn: string | null; autoEntitled: number }> {
-  const [[person], [row], [usage]] = await Promise.all([
+  const [[person], [row], [usage], absences] = await Promise.all([
     ex.select({ hiredOn: user.hiredOn }).from(user).where(eq(user.id, userId)),
     ex
       .select()
@@ -51,9 +73,10 @@ export async function getLeaveBalance(
           options.excludeRequestId ? ne(leaveRecords.requestId, options.excludeRequestId) : undefined,
         ),
       ),
+    loadAbsences(ex, userId),
   ]);
   const hiredOn = person?.hiredOn ?? null;
-  const autoEntitled = annualEntitlement(hiredOn, year);
+  const autoEntitled = annualEntitlement(hiredOn, year, absences);
   return {
     hiredOn,
     autoEntitled,
@@ -76,7 +99,7 @@ export async function listLeaveBalances(year: number) {
     .from(user)
     .where(sql`${user.banned} is not true`)
     .orderBy(asc(user.name));
-  const [rows, usage] = await Promise.all([
+  const [rows, usage, absences] = await Promise.all([
     db.select().from(leaveBalances).where(eq(leaveBalances.year, year)),
     db
       .select({
@@ -87,11 +110,16 @@ export async function listLeaveBalances(year: number) {
       .from(leaveRecords)
       .where(and(eq(leaveRecords.year, year), eq(leaveRecords.annual, true)))
       .groupBy(leaveRecords.userId),
+    loadAbsences(db),
   ]);
   return people.map((p) => {
     const row = rows.find((r) => r.userId === p.id);
     const use = usage.find((u) => u.userId === p.id);
-    const autoEntitled = annualEntitlement(p.hiredOn, year);
+    const autoEntitled = annualEntitlement(
+      p.hiredOn,
+      year,
+      absences.filter((a) => a.userId === p.id),
+    );
     return {
       ...p,
       autoEntitled,
@@ -118,18 +146,44 @@ export async function getRequestLeave(requestId: string) {
       annual: leaveRecords.annual,
       startDate: leaveRecords.startDate,
       endDate: leaveRecords.endDate,
+      startsAfternoon: leaveRecords.startsAfternoon,
+      endsMorning: leaveRecords.endsMorning,
       days: leaveRecords.days,
       status: leaveRecords.status,
       year: leaveRecords.year,
       userId: leaveRecords.userId,
       delegationId: leaveRecords.delegationId,
+      cancelRequestedAt: leaveRecords.cancelRequestedAt,
+      cancelReason: leaveRecords.cancelReason,
       requestStatus: requests.status,
     })
     .from(leaveRecords)
     .innerJoin(requests, eq(requests.id, leaveRecords.requestId))
     .where(eq(leaveRecords.requestId, requestId));
   if (!record) return null;
-  return { ...record, balance: await getLeaveBalance(db, record.userId, record.year) };
+  const [balance, cancelConfirmerIds] = await Promise.all([
+    getLeaveBalance(db, record.userId, record.year),
+    record.cancelRequestedAt ? leaveCancelConfirmers(db, requestId) : Promise.resolve<string[]>([]),
+  ]);
+  return { ...record, balance, cancelConfirmerIds };
+}
+
+export async function leaveCancelConfirmers(ex: Reader, requestId: string) {
+  const [[finalApproval], [request]] = await Promise.all([
+    ex
+      .select({ id: approvals.actedById })
+      .from(approvals)
+      .where(and(eq(approvals.requestId, requestId), eq(approvals.result, "APPROVED")))
+      .orderBy(desc(approvals.decidedAt))
+      .limit(1),
+    ex
+      .select({ requesterId: requests.requesterId, headId: departments.headId })
+      .from(requests)
+      .leftJoin(departments, eq(departments.id, requests.departmentId))
+      .where(eq(requests.id, requestId)),
+  ]);
+  const ids = [finalApproval?.id, request?.headId].filter((id): id is string => Boolean(id) && id !== request?.requesterId);
+  return [...new Set(ids)];
 }
 
 export type RequestLeave = NonNullable<Awaited<ReturnType<typeof getRequestLeave>>>;

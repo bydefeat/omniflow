@@ -5,6 +5,7 @@ import { alias } from "drizzle-orm/pg-core";
 
 import { approvals, stepInstances } from "@/modules/approvals/approvals.schema";
 import { leaveRecords } from "@/modules/leave/leave.schema";
+import { leavePeriodText, readLeave } from "@/modules/leave/leave.service";
 import { signerProfiles, signingAuthorizations } from "@/modules/signatures/signatures.schema";
 import { departments } from "@/modules/departments/departments.schema";
 import { requestTypes } from "@/modules/request-types/request-types.schema";
@@ -573,6 +574,7 @@ export async function createDocumentFromRequest(tx: Tx, requestId: string, optio
   if (kind === "GIAY_NGHI_PHEP") {
     const dates = request.formData.leaveDates;
     const [from, to] = Array.isArray(dates) ? dates : [dates, dates];
+    const period = readLeave(request.formData);
     const handoverId = request.formData.handover;
     const [[record], [handover]] = await Promise.all([
       tx.select({ days: leaveRecords.days }).from(leaveRecords).where(eq(leaveRecords.requestId, requestId)),
@@ -590,6 +592,7 @@ export async function createDocumentFromRequest(tx: Tx, requestId: string, optio
         place: String(request.formData.leavePlace ?? request.formData.place ?? "").trim(),
         from: formValue(from),
         to: formValue(to),
+        period: period ? leavePeriodText(period) : null,
         days: record?.days ?? null,
         handover: handover?.name ?? (typeof handoverId === "string" && handoverId ? formValue(handoverId) : null),
         requestCode: request.code,

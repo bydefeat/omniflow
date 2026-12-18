@@ -8,7 +8,7 @@ import { seedRecords } from "@/modules/records/records.seed";
 import { seedFinance } from "@/modules/finance/finance.seed";
 import type { DocumentKind } from "@/modules/documents/documents.constant";
 import { seedDocuments } from "@/modules/documents/documents.seed";
-import { LEAVE_KINDS } from "@/modules/leave/leave.constant";
+import { LEAVE_HALF_FIELDS, LEAVE_KINDS } from "@/modules/leave/leave.constant";
 import { seedHolidays, seedLeave } from "@/modules/leave/leave.seed";
 import { seedSignatures } from "@/modules/signatures/signatures.seed";
 import {
@@ -270,6 +270,7 @@ async function seedDemo(boardId: string) {
         options: LEAVE_KINDS.map((k) => k.value),
       },
       { key: "leaveDates", label: "Thời gian nghỉ", type: "dateRange", required: true },
+      ...LEAVE_HALF_FIELDS,
       { key: "handover", label: "Người nhận bàn giao", type: "user", required: false },
     ],
     steps: [{ name: "Quản lý trực tiếp duyệt", assignees: [{ kind: "MANAGER" }], escalateAfterHours: 24 }],

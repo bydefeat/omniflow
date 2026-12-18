@@ -29,6 +29,7 @@ import {
   organizationSettings,
   outgoingDocuments,
 } from "./documents.schema";
+import { expandTargets, recallOutgoingDocument } from "./documents.recall";
 import {
   ensureRegister,
   formatSymbol,
@@ -81,17 +82,6 @@ async function clerkIds(tx: Tx) {
     .from(user)
     .where(and(sql`(',' || coalesce(${user.role}, '') || ',') like ${`%,${CLERK_ROLE},%`}`, sql`${user.banned} is not true`));
   return rows.map((r) => r.id);
-}
-
-async function expandTargets(tx: Tx, targets: { userId: string | null; departmentId: string | null }[]) {
-  const departmentIds = targets.map((t) => t.departmentId).filter((v): v is string => Boolean(v));
-  const members = departmentIds.length
-    ? await tx
-        .select({ id: user.id })
-        .from(user)
-        .where(and(inArray(user.departmentId, departmentIds), sql`${user.banned} is not true`))
-    : [];
-  return [...targets.map((t) => t.userId), ...members.map((m) => m.id)];
 }
 
 function parseTarget(value: string) {
@@ -474,28 +464,7 @@ export const recallOutgoing = authedProcedure
     await db.transaction(async (tx) => {
       const doc = await lockOutgoing(tx, input.id);
       expectStatus(doc, "ISSUED");
-      await tx
-        .update(outgoingDocuments)
-        .set({ status: "RECALLED", recalledAt: new Date(), recalledById: me.id, recallReason: input.reason })
-        .where(eq(outgoingDocuments.id, doc.id));
-      const cancelled = await tx
-        .update(incomingDocuments)
-        .set({ status: "RECALLED", completedAt: null })
-        .where(and(eq(incomingDocuments.sourceOutgoingId, doc.id), sql`${incomingDocuments.status} <> 'RECALLED'`))
-        .returning({ id: incomingDocuments.id });
-      for (const row of cancelled) {
-        await recordEvent(tx, { incomingId: row.id, actorId: me.id, action: "CANCELLED", comment: input.reason });
-      }
-      await recordEvent(tx, { outgoingId: doc.id, actorId: me.id, action: "RECALLED", comment: input.reason });
-      const targets = await tx.select().from(documentDistributions).where(eq(documentDistributions.documentId, doc.id));
-      await notifyUsers(
-        tx,
-        [doc.drafterId, doc.signerId, ...(await expandTargets(tx, targets))],
-        "REQUEST_CANCELLED",
-        `Thu hồi văn bản ${doc.symbol}: ${input.reason}`,
-        outgoingHref(doc.id),
-        me.id,
-      );
+      await recallOutgoingDocument(tx, doc, me.id, input.reason);
     });
   });
 
