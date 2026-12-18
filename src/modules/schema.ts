@@ -5,4 +5,6 @@ export * from "@/modules/departments/departments.schema";
 export * from "@/modules/notifications/notifications.schema";
 export * from "@/modules/request-types/request-types.schema";
 export * from "@/modules/requests/requests.schema";
+export * from "@/modules/signatures/signatures.schema";
+export * from "@/modules/signing/signing.schema";
 export * from "@/modules/users/users.schema";

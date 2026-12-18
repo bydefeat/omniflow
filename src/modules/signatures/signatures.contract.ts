@@ -14,6 +14,11 @@ export type SignAppearance = {
   imagePng?: Uint8Array;
 };
 
+export type SignConsent = {
+  statement: string;
+  previewSha256: string;
+};
+
 export type PersonSignInput = {
   pdf: Uint8Array;
   slot: SignatureSlot;
@@ -21,6 +26,8 @@ export type PersonSignInput = {
   pin: string;
   appearance: SignAppearance;
   reason: string;
+  onBehalfOfUserId?: string;
+  consent?: SignConsent;
 };
 
 export type OrganizationSignInput = {
@@ -28,12 +35,26 @@ export type OrganizationSignInput = {
   slot: SignatureSlot;
   sealPng?: Uint8Array;
   reason: string;
+  actorUserId?: string;
+  consent?: SignConsent;
 };
 
 export type SignResult = {
   pdf: Uint8Array;
   certificateId: string;
   sha256: string;
+  recordId: string;
+};
+
+export type SignatureRecordInfo = {
+  signerName: string | null;
+  mode: SignMode;
+  onBehalfOfName: string | null;
+  authorizationNumber: string | null;
+  legalRepresentative: string | null;
+  consentStatement: string | null;
+  ipAddress: string | null;
+  signedAt: Date;
 };
 
 export type VerifiedSignature = {
@@ -46,6 +67,8 @@ export type VerifiedSignature = {
   chainValid: boolean;
   revoked: boolean;
   coversWholeFile: boolean;
+  revisionSha256: string;
+  record?: SignatureRecordInfo | null;
 };
 
 export type VerifyResult = {
