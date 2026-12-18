@@ -32,6 +32,7 @@ export const USERS = {
   ceo: { email: "ceo@omniflow.local", password: demoPassword, name: "Trần Minh Quân" },
   deputy: { email: "phophong.it@omniflow.local", password: demoPassword, name: "Đặng Thu Trang" },
   accountant2: { email: "ketoan2@omniflow.local", password: demoPassword, name: "Bùi Văn Khánh" },
+  clerk: { email: "vanthu@omniflow.local", password: demoPassword, name: "Nguyễn Thị Vân" },
 } as const;
 
 export type UserKey = keyof typeof USERS;

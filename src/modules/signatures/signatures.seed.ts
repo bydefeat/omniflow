@@ -45,20 +45,24 @@ async function idOf(email: string) {
 }
 
 async function seedDemoAuthorizations() {
-  const [ceo, cfo, lead, deputy] = await Promise.all(
-    ["ceo", "cfo", "truongphong.it", "phophong.it"].map((name) => idOf(`${name}@omniflow.local`)),
+  const [ceo, cfo, lead, deputy, clerk] = await Promise.all(
+    ["ceo", "cfo", "truongphong.it", "phophong.it", "vanthu"].map((name) => idOf(`${name}@omniflow.local`)),
   );
   if (ceo && !(await currentLegalRepresentative())) await setLegalRepresentative(SYSTEM_ACTOR, ceo, "Giám đốc");
-  const [existing] = await db.select({ id: signingAuthorizations.id }).from(signingAuthorizations).limit(1);
-  if (existing) return;
   const validFrom = new Date(Date.now() - 86_400_000);
   const validTo = new Date(Date.now() + 365 * 86_400_000);
   const grants = [
     { grantorId: ceo, granteeId: cfo, scope: "ORGANIZATION_SEAL" as const, documentNumber: "01/GUQ-OMF" },
     { grantorId: lead, granteeId: deputy, scope: "SIGN_ON_BEHALF" as const, documentNumber: "02/GUQ-CNTT" },
+    { grantorId: ceo, granteeId: clerk, scope: "ORGANIZATION_SEAL" as const, documentNumber: "03/GUQ-OMF" },
   ];
   for (const { grantorId, granteeId, ...grant } of grants) {
     if (!grantorId || !granteeId) continue;
+    const [existing] = await db
+      .select({ id: signingAuthorizations.id })
+      .from(signingAuthorizations)
+      .where(eq(signingAuthorizations.documentNumber, grant.documentNumber));
+    if (existing) continue;
     await db.insert(signingAuthorizations).values({ ...grant, grantorId, granteeId, validFrom, validTo, createdById: SYSTEM_ACTOR.id });
   }
 }

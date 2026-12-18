@@ -271,3 +271,38 @@ test("rút đơn về nháp, hủy có lý do rồi nhân bản thành đơn m�
   const [{ n }] = await sql`select count(*)::int as n from request_items where request_id = ${clone!.id}`;
   expect(n).toBe(1);
 });
+
+test("duyệt xong sinh giấy nghỉ phép, người duyệt ký số, văn thư cấp số ban hành thì đơn hoàn thành", async () => {
+  const employee = await apiAs("employee");
+  const requestId = await draft(employee, "LEAVE", {
+    title: `Nghỉ phép ${Date.now()}`,
+    formData: { leaveKind: "Nghỉ phép năm", leaveDates: ["2027-01-04", "2027-01-05"], handover: "Đặng Thu Trang" },
+  });
+  expect((await callAction(employee, "submitRequest", { requestId, pledge: true, password: PASSWORD }))[1]).toBeNull();
+  const lead = await apiAs("itLead");
+  expect((await callAction(lead, "approveRequest", { approvalId: await waitingFor(requestId, "itLead") }))[1]).toBeNull();
+  expect((await status(requestId)).status).toBe("APPROVED");
+
+  const [doc] = await sql`
+    select d.id, d.status, d.kind, d.signer_id, v.sha256
+    from outgoing_documents d join document_versions v on v.document_id = d.id
+    where d.request_id = ${requestId} order by v.version desc limit 1`;
+  expect(doc.status).toBe("SIGNING");
+  expect(doc.signer_id).toBe(await userId("itLead"));
+
+  const [, signError] = await callAction(lead, "signOutgoing", { id: doc.id, pin: "123456", sha256: doc.sha256, accept: true });
+  expect(signError).toBeNull();
+  const [signed] = await sql`
+    select d.status, v.sha256 from outgoing_documents d join document_versions v on v.document_id = d.id
+    where d.id = ${doc.id} order by v.version desc limit 1`;
+  expect(signed.status).toBe("SIGNED");
+
+  const [register] = await sql`select id from document_registers where direction = 'OUT' order by year desc limit 1`;
+  const clerk = await apiAs("clerk");
+  const [, issueError] = await callAction(clerk, "issueOutgoing", { id: doc.id, registerId: register.id, sha256: signed.sha256, accept: true });
+  expect(issueError).toBeNull();
+  const [issued] = await sql`select status, symbol from outgoing_documents where id = ${doc.id}`;
+  expect(issued.status).toBe("ISSUED");
+  expect(issued.symbol).toMatch(/^\d+\/[A-ZĐ]+-OMF/);
+  expect((await status(requestId)).status).toBe("COMPLETED");
+});
