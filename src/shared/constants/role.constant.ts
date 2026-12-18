@@ -9,6 +9,7 @@ export type Role = (typeof ROLES)[keyof typeof ROLES];
 export const FUNCTIONAL_ROLES = [
   { value: "accountant", label: "Kế toán" },
   { value: "chief_accountant", label: "Kế toán trưởng" },
+  { value: "cashier", label: "Thủ quỹ" },
   { value: "clerk", label: "Văn thư" },
   { value: "hr", label: "Nhân sự" },
   { value: "cfo", label: "Giám đốc tài chính" },

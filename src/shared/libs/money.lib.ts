@@ -28,7 +28,7 @@ function parseHundredths(quantity: string | number) {
   return BigInt(match[1]) * 100n + BigInt((match[2] ?? "").padEnd(2, "0"));
 }
 
-function divideHalfUp(numerator: bigint, denominator: bigint) {
+function divideHalfUp(numerator: bigint, denominator: bigint): bigint {
   if (numerator < 0n) return -divideHalfUp(-numerator, denominator);
   return (numerator * 2n + denominator) / (denominator * 2n);
 }
@@ -97,4 +97,60 @@ export function readVnd(value: Vnd | string): string {
   }
   const text = `${negative ? "âm " : ""}${words.join(" ")} đồng`;
   return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+export function readVndOnVoucher(value: Vnd | string): string {
+  const amount = typeof value === "bigint" ? value : parseVnd(value);
+  return amount !== 0n && amount % 1000n === 0n ? `${readVnd(amount)} chẵn` : readVnd(amount);
+}
+
+const QUANTITY_PATTERN = /^(\d{1,8})(?:\.(\d{1,2}))?$/;
+
+export function normalizeQuantity(value: string | number): string {
+  const text = typeof value === "number" ? String(value) : value.trim().replace(",", ".");
+  const match = QUANTITY_PATTERN.exec(text);
+  if (!match) throw new RangeError("Số lượng tối đa 8 chữ số phần nguyên và 2 chữ số thập phân");
+  const integer = BigInt(match[1]).toString();
+  const decimals = (match[2] ?? "").padEnd(2, "0");
+  return `${integer}.${decimals}`;
+}
+
+export function compareQuantity(a: string | number, b: string | number) {
+  const x = parseHundredths(normalizeQuantity(a));
+  const y = parseHundredths(normalizeQuantity(b));
+  return x === y ? 0 : x < y ? -1 : 1;
+}
+
+export function isPositiveQuantity(value: string | number) {
+  try {
+    return parseHundredths(normalizeQuantity(value)) > 0n;
+  } catch {
+    return false;
+  }
+}
+
+export function isVatRate(value: unknown): value is VatRate {
+  return typeof value === "string" && (VAT_RATES as readonly string[]).includes(value);
+}
+
+export type LineInput = { quantity: string | number; unitPrice: Vnd | string; vatRate: VatRate };
+export type LineMoney = { amount: Vnd; taxAmount: Vnd; totalAmount: Vnd };
+
+export function computeLine(line: LineInput): LineMoney {
+  const unitPrice = typeof line.unitPrice === "bigint" ? line.unitPrice : parseVnd(line.unitPrice);
+  const amount = lineAmount(normalizeQuantity(line.quantity), unitPrice);
+  const taxAmount = vatAmount(amount, line.vatRate);
+  return { amount, taxAmount, totalAmount: amount + taxAmount };
+}
+
+export function computeTotals(lines: LineMoney[]): LineMoney {
+  return {
+    amount: sumVnd(lines.map((l) => l.amount)),
+    taxAmount: sumVnd(lines.map((l) => l.taxAmount)),
+    totalAmount: sumVnd(lines.map((l) => l.totalAmount)),
+  };
+}
+
+export function maxVnd(a: Vnd, b: Vnd): Vnd {
+  return a > b ? a : b;
 }
