@@ -25,18 +25,17 @@ type Props = {
 };
 
 type CreateValues = { reason: string; councilIds: string[] };
-type DecideValues = { decisionNumber: string; decisionDate: string };
 type DestroyValues = { destroyedOn: string; method: string };
+
+const pendingDecision = (r: DestructionRow) => Boolean(r.decisionDocumentId) && r.decisionStatus !== "CANCELLED" && r.decisionStatus !== "RECALLED";
 
 export function DestructionView({ viewerId, clerk, director, today, expired, destructions, people }: Props) {
   const router = useRouter();
   const { message } = App.useApp();
   const [createForm] = Form.useForm<CreateValues>();
-  const [decideForm] = Form.useForm<DecideValues>();
   const [destroyForm] = Form.useForm<DestroyValues>();
   const [selected, setSelected] = useState<string[]>([]);
   const [creating, setCreating] = useState(false);
-  const [deciding, setDeciding] = useState<DestructionRow | null>(null);
   const [destroying, setDestroying] = useState<DestructionRow | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -48,6 +47,15 @@ export function DestructionView({ viewerId, clerk, director, today, expired, des
     message.success(success);
     done?.();
     router.refresh();
+  }
+
+  async function decide(destructionId: string) {
+    setBusy(true);
+    const [result, error] = await decideDestruction({ destructionId });
+    setBusy(false);
+    if (error) return message.error(error.message);
+    message.success("Đã lập dự thảo quyết định hủy, mời ký số");
+    router.push(`/workspace/documents/outgoing/${result.documentId}`);
   }
 
   return (
@@ -140,18 +148,25 @@ export function DestructionView({ viewerId, clerk, director, today, expired, des
                         </Button>
                       </Link>
                     )}
-                    {r.status === "APPRAISED" && director && (
-                      <Button
-                        type="link"
-                        size="small"
-                        onClick={() => {
-                          decideForm.resetFields();
-                          decideForm.setFieldsValue({ decisionDate: today });
-                          setDeciding(r);
-                        }}
+                    {r.status === "APPRAISED" && pendingDecision(r) && (
+                      <Link href={`/workspace/documents/outgoing/${r.decisionDocumentId}`}>
+                        <Button type="link" size="small">
+                          Dự thảo QĐ
+                        </Button>
+                      </Link>
+                    )}
+                    {r.status === "APPRAISED" && director && !pendingDecision(r) && (
+                      <Popconfirm
+                        title="Lập Quyết định hủy tài liệu trình ký?"
+                        description="Văn thư cấp số, ban hành thì đợt xét hủy chuyển sang Đã có quyết định."
+                        okText="Lập quyết định"
+                        cancelText="Không"
+                        onConfirm={() => decide(r.id)}
                       >
-                        Quyết định hủy
-                      </Button>
+                        <Button type="link" size="small" loading={busy}>
+                          Quyết định hủy
+                        </Button>
+                      </Popconfirm>
                     )}
                     {r.status === "DECIDED" && clerk && (
                       <Button
@@ -226,29 +241,6 @@ export function DestructionView({ viewerId, clerk, director, today, expired, des
               showSearch={{ optionFilterProp: "label" }}
               options={people.map((p) => ({ value: p.id, label: `${p.name} · ${p.title} · ${p.departmentName}` }))}
             />
-          </Form.Item>
-        </Form>
-      </Modal>
-      <Modal
-        title={`Quyết định hủy tài liệu ${deciding?.code ?? ""}`}
-        open={Boolean(deciding)}
-        onCancel={() => setDeciding(null)}
-        onOk={() => decideForm.submit()}
-        okText="Ghi quyết định"
-        cancelText="Đóng"
-        confirmLoading={busy}
-      >
-        <Form<DecideValues>
-          form={decideForm}
-          layout="vertical"
-          requiredMark={false}
-          onFinish={(values) => run(() => decideDestruction({ ...values, destructionId: deciding!.id }), "Đã ghi quyết định hủy", () => setDeciding(null))}
-        >
-          <Form.Item name="decisionNumber" label="Số quyết định" rules={[{ required: true, min: 3, message: "Nhập số quyết định" }]}>
-            <Input maxLength={50} placeholder="05/QĐ-TGĐ" />
-          </Form.Item>
-          <Form.Item name="decisionDate" label="Ngày quyết định" rules={[{ required: true, message: "Chọn ngày" }]}>
-            <Input type="date" max={today} />
           </Form.Item>
         </Form>
       </Modal>

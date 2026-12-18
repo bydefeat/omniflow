@@ -319,6 +319,8 @@ export async function listDestructions() {
       decisionNumber: recordDestructions.decisionNumber,
       decisionDate: recordDestructions.decisionDate,
       decidedByName: decider.name,
+      decisionDocumentId: recordDestructions.decisionDocumentId,
+      decisionStatus: outgoingDocuments.status,
       destroyedOn: recordDestructions.destroyedOn,
       method: recordDestructions.method,
       createdById: recordDestructions.createdById,
@@ -328,6 +330,7 @@ export async function listDestructions() {
     .from(recordDestructions)
     .leftJoin(signingEnvelopes, eq(signingEnvelopes.id, recordDestructions.envelopeId))
     .leftJoin(decider, eq(decider.id, recordDestructions.decidedById))
+    .leftJoin(outgoingDocuments, eq(outgoingDocuments.id, recordDestructions.decisionDocumentId))
     .orderBy(desc(recordDestructions.createdAt))
     .limit(100);
 }

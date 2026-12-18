@@ -12,9 +12,11 @@ import { cancelDisposal, decideDisposal } from "../assets.action";
 import { DISPOSAL_STATUS_META } from "../assets.constant";
 import type { DisposalRow } from "../assets.query";
 
-type DecisionValues = { decisionNumber: string; decisionDate: string; proceeds: string; disposalCost: string };
+type DecisionValues = { proceeds: string; disposalCost: string };
 
-export function DisposalPanel({ rows, viewerId, director, today }: { rows: DisposalRow[]; viewerId: string; director: boolean; today: string }) {
+const pendingDecision = (row: DisposalRow) => Boolean(row.decisionDocumentId) && row.decisionStatus !== "CANCELLED" && row.decisionStatus !== "RECALLED";
+
+export function DisposalPanel({ rows, viewerId, director }: { rows: DisposalRow[]; viewerId: string; director: boolean }) {
   const router = useRouter();
   const { message } = App.useApp();
   const [form] = Form.useForm<DecisionValues>();
@@ -26,9 +28,9 @@ export function DisposalPanel({ rows, viewerId, director, today }: { rows: Dispo
     const [result, error] = await decideDisposal({ disposalId: deciding!.id, ...values });
     setBusy(false);
     if (error) return message.error(error.message);
-    message.success(`Đã ghi giảm tài sản, giá trị còn lại ${formatVnd(result.residual)}`);
+    message.success("Đã lập dự thảo quyết định thanh lý, mời ký số");
     setDeciding(null);
-    router.refresh();
+    router.push(`/workspace/documents/outgoing/${result.documentId}`);
   }
 
   async function cancel(disposalId: string) {
@@ -78,6 +80,10 @@ export function DisposalPanel({ rows, viewerId, director, today }: { rows: Dispo
                     Thu {formatVnd(row.proceeds)} · chi {formatVnd(row.disposalCost)}
                   </div>
                 </div>
+              ) : pendingDecision(row) ? (
+                <Link href={`/workspace/documents/outgoing/${row.decisionDocumentId}`} className="text-xs">
+                  Dự thảo QĐ đang trình ký, ban hành
+                </Link>
               ) : (
                 "—"
               ),
@@ -100,13 +106,13 @@ export function DisposalPanel({ rows, viewerId, director, today }: { rows: Dispo
                     </Button>
                   </Link>
                 )}
-                {row.status === "SIGNED" && director && (
+                {row.status === "SIGNED" && director && !pendingDecision(row) && (
                   <Button
                     type="link"
                     size="small"
                     onClick={() => {
                       form.resetFields();
-                      form.setFieldsValue({ decisionDate: today, proceeds: "0", disposalCost: "0" });
+                      form.setFieldsValue({ proceeds: "0", disposalCost: "0" });
                       setDeciding(row);
                     }}
                   >
@@ -130,24 +136,18 @@ export function DisposalPanel({ rows, viewerId, director, today }: { rows: Dispo
         open={Boolean(deciding)}
         onCancel={() => setDeciding(null)}
         onOk={() => form.submit()}
-        okText="Ghi quyết định và ghi giảm"
+        okText="Lập dự thảo quyết định"
         cancelText="Đóng"
         confirmLoading={busy}
       >
         <Form<DecisionValues> form={form} layout="vertical" requiredMark={false} onFinish={decide}>
-          <Form.Item name="decisionNumber" label="Số quyết định" rules={[{ required: true, min: 3, message: "Nhập số quyết định" }]}>
-            <Input maxLength={50} placeholder="12/QĐ-TGĐ" />
-          </Form.Item>
-          <Form.Item name="decisionDate" label="Ngày quyết định (ngày ghi giảm)" rules={[{ required: true, message: "Chọn ngày" }]}>
-            <Input type="date" max={today} />
-          </Form.Item>
           <Form.Item name="proceeds" label="Thu từ thanh lý (đ)" rules={[{ required: true, pattern: /^\d{1,15}$/, message: "Số nguyên đồng" }]}>
             <Input inputMode="numeric" />
           </Form.Item>
           <Form.Item name="disposalCost" label="Chi phí thanh lý (đ)" rules={[{ required: true, pattern: /^\d{1,15}$/, message: "Số nguyên đồng" }]}>
             <Input inputMode="numeric" />
           </Form.Item>
-          <p className="text-xs text-gray-500">Giá trị còn lại tính đến tháng trước tháng quyết định; tài sản thôi trích khấu hao từ tháng quyết định.</p>
+          <p className="text-xs text-gray-500">Hệ thống lập Quyết định thanh lý trình Tổng giám đốc ký số; văn thư cấp số, ban hành thì tài sản tự ghi giảm theo số và ngày ban hành.</p>
         </Form>
       </Modal>
     </Card>

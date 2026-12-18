@@ -17,6 +17,7 @@ import {
 } from "drizzle-orm/pg-core";
 
 import { departments } from "@/modules/departments/departments.schema";
+import { outgoingDocuments } from "@/modules/documents/documents.schema";
 import { requestItems, requests } from "@/modules/requests/requests.schema";
 import { signingEnvelopes } from "@/modules/signing/signing.schema";
 import { user } from "@/modules/users/users.schema";
@@ -236,6 +237,7 @@ export const assetDisposals = pgTable(
     proposedResidual: money().notNull(),
     decisionNumber: varchar({ length: 50 }),
     decisionDate: date(),
+    decisionDocumentId: text().references(() => outgoingDocuments.id),
     decidedById: text().references(() => user.id),
     residualValue: money(),
     proceeds: money(),
@@ -247,6 +249,7 @@ export const assetDisposals = pgTable(
   },
   (t) => [
     index().on(t.envelopeId),
+    index().on(t.decisionDocumentId),
     uniqueIndex("asset_disposals_open_asset").on(t.assetId).where(sql`${t.status} in ('SIGNING', 'SIGNED')`),
     check("asset_disposals_council", sql`cardinality(${t.councilIds}) between 2 and 15`),
     check(

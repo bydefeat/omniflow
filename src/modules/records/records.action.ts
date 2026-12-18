@@ -3,7 +3,15 @@
 import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 
 import { departments } from "@/modules/departments/departments.schema";
-import { getOrganization, titleForRoles, vietnamToday, vietnamYear } from "@/modules/documents/documents.service";
+import {
+  cancelDecisionDocument,
+  createDecisionDocument,
+  decisionDocumentLive,
+  getOrganization,
+  titleForRoles,
+  vietnamToday,
+  vietnamYear,
+} from "@/modules/documents/documents.service";
 import { cancelEnvelope, createEnvelope } from "@/modules/signing/signing.service";
 import { user } from "@/modules/users/users.schema";
 import { ActionError, authedProcedure } from "@/shared/libs/action.lib";
@@ -23,7 +31,6 @@ import {
   caseItemIdInput,
   caseItemInput,
   destroyInput,
-  destructionDecisionInput,
   destructionIdInput,
   destructionInput,
 } from "./records.validation";
@@ -330,17 +337,38 @@ async function lockDestruction(tx: Parameters<Parameters<typeof db.transaction>[
 
 export const decideDestruction = authedProcedure
   .createServerAction()
-  .input(destructionDecisionInput)
+  .input(destructionIdInput)
   .handler(async ({ input, ctx }) => {
     if (!isRecordsDirector(ctx.user.role)) throw new ActionError("FORBIDDEN", "Chỉ người đứng đầu công ty quyết định hủy tài liệu");
-    if (input.decisionDate > vietnamToday()) throw new ActionError("UNPROCESSABLE_CONTENT", "Ngày quyết định không được ở tương lai");
-    await db.transaction(async (tx) => {
+    return db.transaction(async (tx) => {
       const destruction = await lockDestruction(tx, input.destructionId);
       if (destruction.status !== "APPRAISED") throw new ActionError("CONFLICT", "Biên bản Hội đồng chưa được ký đủ hoặc đợt xét hủy đã xử lý");
+      if (destruction.decisionDocumentId && (await decisionDocumentLive(tx, destruction.decisionDocumentId))) {
+        throw new ActionError("CONFLICT", "Đã lập dự thảo quyết định hủy, chờ ký và ban hành");
+      }
+      const org = await getOrganization(tx);
+      const files = await tx.select({ id: caseFiles.id }).from(caseFiles).where(eq(caseFiles.destructionId, destruction.id));
+      const document = await createDecisionDocument(tx, {
+        subject: `Về việc hủy tài liệu hết giá trị (đợt ${destruction.code})`,
+        bases: [
+          "Căn cứ Luật Lưu trữ và các văn bản hướng dẫn thi hành",
+          `Căn cứ Quy chế công tác văn thư, lưu trữ của ${org.name}`,
+          `Xét Biên bản họp Hội đồng xác định giá trị tài liệu đợt ${destruction.code} đã được Hội đồng ký`,
+        ],
+        articles: [
+          `Hủy ${files.length} hồ sơ, tài liệu hết thời hạn bảo quản theo Danh mục kèm Biên bản Hội đồng đợt ${destruction.code}. Lý do: ${destruction.reason}.`,
+          "Văn thư, Lưu trữ cơ quan tổ chức hủy tài liệu bảo đảm hủy hết thông tin, lập biên bản hủy và lưu hồ sơ hủy tài liệu theo quy định.",
+          "Quyết định này có hiệu lực kể từ ngày ký. Văn thư, Lưu trữ cơ quan và các cá nhân có liên quan chịu trách nhiệm thi hành Quyết định này.",
+        ],
+        receivers: ["Như Điều 3", "Lưu: VT, Lưu trữ"],
+        signerId: ctx.user.id,
+        comment: `Sinh từ đợt xét hủy ${destruction.code}`,
+      });
       await tx
         .update(recordDestructions)
-        .set({ status: "DECIDED", decisionNumber: input.decisionNumber, decisionDate: input.decisionDate, decidedById: ctx.user.id })
+        .set({ decisionDocumentId: document.id, decidedById: ctx.user.id })
         .where(eq(recordDestructions.id, destruction.id));
+      return { documentId: document.id };
     });
   });
 
@@ -380,6 +408,7 @@ export const cancelDestruction = authedProcedure
       const locked = await lockDestruction(tx, destruction.id);
       if (locked.status !== "APPRAISED") throw new ActionError("CONFLICT", "Chỉ hủy bỏ được đợt xét hủy chưa có quyết định");
       await tx.update(recordDestructions).set({ status: "CANCELLED" }).where(eq(recordDestructions.id, locked.id));
+      if (locked.decisionDocumentId) await cancelDecisionDocument(tx, locked.decisionDocumentId, ctx.user.id, `Hủy bỏ đợt xét hủy ${locked.code}`);
       await tx.update(caseFiles).set({ destructionId: null }).where(eq(caseFiles.destructionId, locked.id));
     });
   });

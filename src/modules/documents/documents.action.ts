@@ -2,8 +2,10 @@
 
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 
+import { onDisposalDecisionIssued } from "@/modules/assets/assets.hooks";
 import { departments } from "@/modules/departments/departments.schema";
 import { type NotificationKind, notifyUsers as notifyAndMail } from "@/modules/notifications/notifications.service";
+import { onDestructionDecisionIssued } from "@/modules/records/records.hooks";
 import { requests } from "@/modules/requests/requests.schema";
 import type { SignatureSlot } from "@/modules/signatures/signatures.contract";
 import { signPdfAsOrganization, signPdfAsPerson } from "@/modules/signatures/signatures.service";
@@ -43,6 +45,7 @@ import {
   takeNextNumber,
   type Tx,
   unitAbbreviation,
+  vietnamToday,
   vietnamYear,
 } from "./documents.service";
 import { DATE_FIELD, NUMBER_FIELD, ORGANIZATION_SLOT, SIGNER_SLOT } from "./documents.template";
@@ -417,6 +420,10 @@ export const issueOutgoing = authedProcedure
           .update(requests)
           .set({ status: "COMPLETED" })
           .where(and(eq(requests.id, doc.requestId), eq(requests.status, "APPROVED")));
+      }
+      if (doc.kind === "QUYET_DINH" && !doc.requestId) {
+        await onDisposalDecisionIssued(tx, doc.id, symbol, vietnamToday(issuedAt), me.id);
+        await onDestructionDecisionIssued(tx, doc.id, symbol, vietnamToday(issuedAt));
       }
 
       const targets = await tx.select().from(documentDistributions).where(eq(documentDistributions.documentId, doc.id));
