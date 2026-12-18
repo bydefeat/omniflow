@@ -28,7 +28,8 @@ import {
   VERIFICATION_LABELS,
   VOUCHER_STATUS_META,
 } from "../finance.constant";
-import type { RequestFinancePanelData } from "../finance.query";
+import type { RequestFinancePanelData, SupplierRow } from "../finance.query";
+import { invoiceComparison } from "../finance.service";
 import { ApprovedAmountEditor } from "./approved-amount-editor";
 
 const EDITABLE = ["DRAFT", "NEEDS_INFO", "RETURNED"];
@@ -60,7 +61,19 @@ type InvoiceValues = {
   originalNumber?: string;
 };
 
-function InvoiceModal({ requestId, open, onClose }: { requestId: string; open: boolean; onClose: () => void }) {
+function InvoiceModal({
+  requestId,
+  open,
+  onClose,
+  suppliers,
+  supplierId,
+}: {
+  requestId: string;
+  open: boolean;
+  onClose: () => void;
+  suppliers: SupplierRow[];
+  supplierId: string | null;
+}) {
   const router = useRouter();
   const { message, modal } = App.useApp();
   const [form] = Form.useForm<InvoiceValues>();
@@ -147,6 +160,22 @@ function InvoiceModal({ requestId, open, onClose }: { requestId: string; open: b
           </Form.Item>
         </div>
         <div className="grid grid-cols-3 gap-x-3">
+          {suppliers.length > 0 && (
+            <Form.Item label="Chọn từ danh mục nhà cung cấp" className="col-span-3">
+              <Select
+                showSearch
+                allowClear
+                defaultValue={supplierId ?? undefined}
+                optionFilterProp="label"
+                placeholder="Tên hoặc mã số thuế"
+                options={suppliers.map((s) => ({ value: s.id, label: `${s.name} · ${s.taxCode}` }))}
+                onChange={(id) => {
+                  const picked = suppliers.find((s) => s.id === id);
+                  if (picked) form.setFieldsValue({ sellerTaxCode: picked.taxCode, sellerName: picked.name });
+                }}
+              />
+            </Form.Item>
+          )}
           <Form.Item name="sellerTaxCode" label="MST người bán" rules={[{ required: true, pattern: /^\d{10}(-\d{3})?$|^\d{12}$/, message: "10 số, 10-3 số hoặc 12 số" }]}>
             <Input maxLength={14} />
           </Form.Item>
@@ -221,7 +250,17 @@ function PasswordModal(props: {
   );
 }
 
-export function RequestFinancePanel({ data, viewer, openAdvances }: { data: RequestFinancePanelData; viewer: FinanceViewer; openAdvances: OpenAdvance[] }) {
+export function RequestFinancePanel({
+  data,
+  viewer,
+  openAdvances,
+  suppliers,
+}: {
+  data: RequestFinancePanelData;
+  viewer: FinanceViewer;
+  openAdvances: OpenAdvance[];
+  suppliers: SupplierRow[];
+}) {
   const router = useRouter();
   const { message, modal } = App.useApp();
   const [invoiceOpen, setInvoiceOpen] = useState(false);
@@ -233,7 +272,15 @@ export function RequestFinancePanel({ data, viewer, openAdvances }: { data: Requ
   const activeInvoices = data.invoices.filter((i) => !i.voidedAt);
   const invoiceTotal = activeInvoices.reduce((s, i) => s + BigInt(i.totalAmount), 0n);
 
-  async function saveDetails(patch: { settlementDueDate?: string | null; advanceRequestId?: string | null }) {
+  const comparison = invoiceComparison({
+    invoiceTotal,
+    invoiceCount: activeInvoices.length,
+    proposed: data.totalAmount == null ? null : BigInt(data.totalAmount),
+    approved: data.approvedAmount == null ? null : BigInt(data.approvedAmount),
+  });
+  const supplier = suppliers.find((s) => s.id === data.supplierId);
+
+  async function saveDetails(patch: { settlementDueDate?: string | null; advanceRequestId?: string | null; supplierId?: string | null }) {
     const [, error] = await saveFinanceDetailsAction({ requestId: data.id, ...patch });
     if (error) return message.error(error.message);
     message.success("Đã lưu");
@@ -329,6 +376,30 @@ export function RequestFinancePanel({ data, viewer, openAdvances }: { data: Requ
         )}
       </Card>
 
+      {(data.kind === "PURCHASE" || data.kind === "PAYMENT") && (
+        <Card size="small" title="Nhà cung cấp">
+          {viewer.isRequester && editable ? (
+            <Select
+              showSearch
+              allowClear
+              className="w-full max-w-xl"
+              optionFilterProp="label"
+              placeholder="Chọn nhà cung cấp trong danh mục"
+              value={data.supplierId ?? undefined}
+              onChange={(id) => saveDetails({ supplierId: id ?? null })}
+              options={suppliers.filter((s) => s.isActive || s.id === data.supplierId).map((s) => ({ value: s.id, label: `${s.name} · MST ${s.taxCode}` }))}
+            />
+          ) : supplier ? (
+            <span>
+              <b>{supplier.name}</b> · MST {supplier.taxCode}
+              {supplier.bankAccountLast4 && ` · TK ****${supplier.bankAccountLast4} ${supplier.bankName ?? ""}`}
+            </span>
+          ) : (
+            <Typography.Text type="secondary">Chưa chọn nhà cung cấp</Typography.Text>
+          )}
+        </Card>
+      )}
+
       {data.kind === "ADVANCE" && (
         <Card size="small" title="Tạm ứng">
           <Space wrap>
@@ -402,9 +473,22 @@ export function RequestFinancePanel({ data, viewer, openAdvances }: { data: Requ
         title={`Hóa đơn (${activeInvoices.length}) · tổng ${formatVnd(invoiceTotal)}`}
         extra={canEditInvoices && <Button onClick={() => setInvoiceOpen(true)}>Thêm hóa đơn</Button>}
       >
-        {data.requireInvoices && data.totalAmount && invoiceTotal !== BigInt(data.totalAmount) && (
+        {data.requireInvoices && data.totalAmount && invoiceTotal !== BigInt(data.totalAmount) && editable && (
           <Alert className="mb-3" type="warning" title={`Tổng hóa đơn ${formatVnd(invoiceTotal)} chưa khớp tổng đề nghị ${formatVnd(data.totalAmount)}; chưa nộp được đơn`} />
         )}
+        {activeInvoices.length > 0 && (
+          <Descriptions
+            className="mb-3"
+            size="small"
+            column={3}
+            items={[
+              { key: "invoices", label: "Tổng hóa đơn", children: <b>{formatVnd(invoiceTotal)}</b> },
+              { key: "proposed", label: "Tổng đề nghị", children: formatVnd(data.totalAmount) },
+              { key: "approved", label: "Được duyệt", children: formatVnd(data.approvedAmount) },
+            ]}
+          />
+        )}
+        {comparison && <Alert className="mb-3" type="warning" showIcon title={comparison} />}
         <Table
           rowKey="id"
           size="small"
@@ -472,7 +556,13 @@ export function RequestFinancePanel({ data, viewer, openAdvances }: { data: Requ
             },
           ]}
         />
-        <InvoiceModal requestId={data.id} open={invoiceOpen} onClose={() => setInvoiceOpen(false)} />
+        <InvoiceModal
+          requestId={data.id}
+          open={invoiceOpen}
+          onClose={() => setInvoiceOpen(false)}
+          suppliers={suppliers.filter((s) => s.isActive)}
+          supplierId={data.supplierId}
+        />
       </Card>
 
       {data.reductions.length > 0 && (

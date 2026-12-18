@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import type { ApprovalStepConfig, AssigneeKind, FormField, Urgency } from "@/modules/request-types/request-types.validation";
 import { ensureFinanceGuards } from "@/modules/finance/finance.guards";
 import { seedFinance } from "@/modules/finance/finance.seed";
+import type { DocumentKind } from "@/modules/documents/documents.constant";
 import { seedDocuments } from "@/modules/documents/documents.seed";
 import { LEAVE_KINDS } from "@/modules/leave/leave.constant";
 import { seedHolidays, seedLeave } from "@/modules/leave/leave.seed";
@@ -70,6 +71,7 @@ async function ensureRequestType(input: {
   defaultUrgency?: Urgency;
   allowOverBudget?: boolean;
   requiresRequesterSignature?: boolean;
+  outputDocumentKind?: DocumentKind | null;
   formSchema: FormField[];
   steps: StepSeed[];
 }) {
@@ -239,6 +241,7 @@ async function seedDemo(boardId: string) {
 
   await ensureRequestType({
     code: "LEAVE",
+    outputDocumentKind: "GIAY_NGHI_PHEP",
     name: "Nghỉ phép",
     description: "Gửi trước ít nhất 3 ngày làm việc, trừ trường hợp nghỉ ốm.",
     slaHours: 24,
@@ -276,6 +279,7 @@ async function seedDemo(boardId: string) {
   });
   await ensureRequestType({
     code: "EXPENSE",
+    outputDocumentKind: "GIAY_DE_NGHI_THANH_TOAN",
     name: "Thanh toán công tác",
     description: "Đính kèm hóa đơn VAT và vé cho từng khoản chi.",
     slaHours: 48,
@@ -292,6 +296,7 @@ async function seedDemo(boardId: string) {
   });
   await ensureRequestType({
     code: "ASSET_BUY",
+    outputDocumentKind: "QUYET_DINH",
     name: "Mua sắm thiết bị IT",
     description: "Đính kèm ít nhất một báo giá. Trên 50 triệu cần Tổng giám đốc duyệt.",
     slaHours: 48,
@@ -317,6 +322,7 @@ async function seedDemo(boardId: string) {
   });
   await ensureRequestType({
     code: "PAYMENT",
+    outputDocumentKind: "GIAY_DE_NGHI_THANH_TOAN",
     name: "Đề nghị thanh toán",
     description: "Đề nghị thanh toán cho nhà cung cấp kèm hóa đơn, hợp đồng.",
     slaHours: 48,
@@ -324,7 +330,6 @@ async function seedDemo(boardId: string) {
     requiresRequesterSignature: true,
     formSchema: [
       { key: "payee", label: "Đơn vị thụ hưởng", type: "text", required: true },
-      { key: "bankAccount", label: "Số tài khoản", type: "text", required: false },
     ],
     steps: [
       { name: "Trưởng phòng xác nhận", assignees: [{ kind: "DEPARTMENT_HEAD" }] },
@@ -339,7 +344,27 @@ async function seedDemo(boardId: string) {
     ],
   });
   await ensureRequestType({
+    code: "CONG_TAC",
+    outputDocumentKind: "QUYET_DINH",
+    name: "Đề nghị cử đi công tác",
+    description: "Đề nghị trước chuyến đi. Duyệt xong hệ thống phát hành Quyết định cử đi công tác và cho phép lập đơn tạm ứng từ đề nghị này.",
+    slaHours: 24,
+    hasLineItems: false,
+    formSchema: [
+      { key: "destination", label: "Nơi công tác", type: "text", required: true },
+      { key: "purpose", label: "Mục đích, nội dung công việc", type: "textarea", required: true },
+      { key: "tripDates", label: "Thời gian công tác", type: "dateRange", required: true },
+      { key: "companions", label: "Người đi cùng (họ tên, bộ phận)", type: "textarea", required: false },
+      { key: "estimatedCost", label: "Kinh phí dự trù (đi lại, lưu trú, phụ cấp)", type: "money", required: false },
+    ],
+    steps: [
+      { name: "Trưởng bộ phận đề xuất", assignees: [{ kind: "DEPARTMENT_HEAD" }], escalateAfterHours: 24 },
+      { name: "Tổng giám đốc quyết định", mode: "ANY", assignees: [{ kind: "ROLE", role: "ceo" }] },
+    ],
+  });
+  await ensureRequestType({
     code: "RECRUIT",
+    outputDocumentKind: "QUYET_DINH",
     name: "Tờ trình tuyển dụng",
     description: "Hội đồng 3 người, cần ít nhất 2 phiếu đồng ý.",
     slaHours: 72,

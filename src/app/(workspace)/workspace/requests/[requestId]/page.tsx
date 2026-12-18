@@ -17,7 +17,8 @@ import { FinanceLink } from "@/modules/finance/components/finance-link";
 import { CancelApprovedLeaveButton, RequestLeaveInfo } from "@/modules/leave/components/request-leave-info";
 import { getRequestLeave } from "@/modules/leave/leave.query";
 import { RequestPaymentCard } from "@/modules/finance/components/request-payment-card";
-import { getRequestPayment, hasFinanceSettings } from "@/modules/finance/finance.query";
+import { getRequestLinks, getRequestPayment, hasFinanceSettings } from "@/modules/finance/finance.query";
+import { RequestLinks } from "@/modules/finance/components/request-links";
 import { RequestDetail } from "@/modules/requests/components/request-detail";
 import { getRequestDetail } from "@/modules/requests/requests.query";
 import { listUserOptions } from "@/modules/users/users.query";
@@ -33,7 +34,7 @@ export default async function RequestPage({ params }: PageProps<"/workspace/requ
   const { user } = await requireSession();
   const request = await getRequestDetail(requestId);
   if (!request || request.requesterId !== user.id) notFound();
-  const [flow, returned, discussion, users, finance, leave, whereabouts, document, payment] = await Promise.all([
+  const [flow, returned, discussion, users, finance, leave, whereabouts, document, payment, links] = await Promise.all([
     getRequestFlow(requestId),
     request.status === "RETURNED" ? getLatestReturn(requestId) : null,
     getRequestDiscussion(requestId),
@@ -43,6 +44,7 @@ export default async function RequestPage({ params }: PageProps<"/workspace/requ
     getWhereabouts([requestId]),
     getRequestOutgoing(requestId, user),
     getRequestPayment(requestId),
+    getRequestLinks(requestId, user.id),
   ]);
   if (!flow) notFound();
   const open = request.status === "IN_REVIEW" || request.status === "RETURNED";
@@ -88,6 +90,7 @@ export default async function RequestPage({ params }: PageProps<"/workspace/requ
         <div className="min-w-0 space-y-6">
           {payment && <RequestPaymentCard payment={payment} />}
           {document && <RequestDocumentCard document={document} />}
+          {links && <RequestLinks links={links} hrefBase="/workspace/requests" />}
           <ApprovalTimeline flow={flow} />
           {request.status !== "DRAFT" && (
             <RequestDiscussion

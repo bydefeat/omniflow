@@ -296,3 +296,56 @@ export function segregationProblem(input: {
 export function voucherCode(series: string, year: number, number: number) {
   return `${series}-${year}-${String(number).padStart(4, "0")}`;
 }
+
+export type LinkTarget = "PAYMENT" | "ADVANCE";
+
+export function linkTargetOf(source: { typeCode: string; kind: FinanceKind | null }): LinkTarget | null {
+  if (source.kind === "PURCHASE") return "PAYMENT";
+  if (source.typeCode === "CONG_TAC") return "ADVANCE";
+  return null;
+}
+
+export function linkSourceProblem(input: {
+  status: string;
+  sourceRequesterId: string;
+  actorId: string;
+  actorRoles: string[];
+  target: LinkTarget | null;
+  wanted: LinkTarget;
+}) {
+  if (input.target !== input.wanted) return "Đơn gốc không lập được loại đơn này";
+  if (!["APPROVED", "COMPLETED"].includes(input.status)) return "Đơn gốc chưa được duyệt xong";
+  const purchaser = input.wanted === "PAYMENT" && input.actorRoles.includes("purchaser");
+  if (input.sourceRequesterId !== input.actorId && !purchaser) return "Chỉ người lập đơn gốc hoặc nhân viên mua hàng được lập đơn từ đơn này";
+  return null;
+}
+
+export function linkCapProblem(input: { cap: Vnd | null; used: Vnd; requested: Vnd; sourceCode: string }) {
+  if (input.cap == null) return null;
+  const left = maxVnd(0n, input.cap - input.used);
+  if (input.requested <= left) return null;
+  return `Đơn gốc ${input.sourceCode} được duyệt ${formatVnd(input.cap)}, đã đề nghị hoặc đã chi ${formatVnd(input.used)}, chỉ còn ${formatVnd(left)}; đơn này đề nghị ${formatVnd(input.requested)}`;
+}
+
+export function defaultSettlementDue(tripEnd: string | null, today: string, maxDays: number) {
+  const limit = addDays(today, maxDays);
+  const wanted = tripEnd && /^\d{4}-\d{2}-\d{2}$/.test(tripEnd) ? addDays(tripEnd, 5) : limit;
+  if (wanted <= today) return addDays(today, 1);
+  return wanted > limit ? limit : wanted;
+}
+
+export function invoiceComparison(input: { invoiceTotal: Vnd; invoiceCount: number; proposed: Vnd | null; approved: Vnd | null }) {
+  if (input.invoiceCount === 0) return null;
+  const base = input.approved ?? input.proposed;
+  if (base == null || input.invoiceTotal === base) return null;
+  const label = input.approved != null ? "số được duyệt" : "tổng đề nghị";
+  if (input.invoiceTotal > base) {
+    return `Tổng hóa đơn ${formatVnd(input.invoiceTotal)} vượt ${label} ${formatVnd(base)} là ${formatVnd(input.invoiceTotal - base)}: chỉ được chi tối đa ${formatVnd(base)}; phần vượt cần phê duyệt bổ sung hoặc hóa đơn điều chỉnh của người bán`;
+  }
+  return `Tổng hóa đơn ${formatVnd(input.invoiceTotal)} thấp hơn ${label} ${formatVnd(base)}: chỉ được chi theo giá trị hóa đơn hợp lệ, thiếu ${formatVnd(base - input.invoiceTotal)}`;
+}
+
+export function voucherInvoiceProblem(input: { invoiceCount: number; invoiceTotal: Vnd; committedAfter: Vnd }) {
+  if (input.invoiceCount === 0 || input.committedAfter <= input.invoiceTotal) return null;
+  return `Tổng chi ${formatVnd(input.committedAfter)} sẽ vượt tổng hóa đơn hợp lệ ${formatVnd(input.invoiceTotal)} của đơn; mọi khoản chi phải có chứng từ hợp lệ theo Luật Kế toán 2015`;
+}

@@ -9,6 +9,8 @@ import { RequestDiscussion } from "@/modules/approvals/components/request-discus
 import { WhereaboutsNotice } from "@/modules/approvals/components/whereabouts";
 import { RequestDocumentCard } from "@/modules/documents/components/request-document-card";
 import { getRequestOutgoing } from "@/modules/documents/documents.query";
+import { RequestLinks } from "@/modules/finance/components/request-links";
+import { getRequestLinks } from "@/modules/finance/finance.query";
 import { RequestDetail } from "@/modules/requests/components/request-detail";
 import { getRequestDetail } from "@/modules/requests/requests.query";
 import { listUserOptions } from "@/modules/users/users.query";
@@ -22,7 +24,7 @@ export const metadata: Metadata = { title: "Chi tiết đơn" };
 export default async function AdminRequestPage({ params }: PageProps<"/administrator/requests/[requestId]">) {
   const { user } = await requireRole(ROLES.ADMIN);
   const { requestId } = await params;
-  const [request, flow, waiting, discussion, users, whereabouts, document] = await Promise.all([
+  const [request, flow, waiting, discussion, users, whereabouts, document, links] = await Promise.all([
     getRequestDetail(requestId),
     getRequestFlow(requestId),
     getWaitingRounds(requestId),
@@ -30,6 +32,7 @@ export default async function AdminRequestPage({ params }: PageProps<"/administr
     listUserOptions(),
     getWhereabouts([requestId]),
     getRequestOutgoing(requestId, user),
+    getRequestLinks(requestId, user.id),
   ]);
   if (!request || !flow || request.status === "DRAFT") notFound();
 
@@ -43,6 +46,7 @@ export default async function AdminRequestPage({ params }: PageProps<"/administr
         </div>
         <div className="min-w-0 space-y-6">
           {document && <RequestDocumentCard document={document} />}
+          {links && <RequestLinks links={{ ...links, create: null }} hrefBase="/administrator/requests" />}
           <ApprovalTimeline flow={flow} />
           {waiting.map((round) => (
             <div key={round.approvalId} data-print-hidden>

@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { DOCUMENT_KINDS } from "@/modules/documents/documents.constant";
 import { FUNCTIONAL_ROLES } from "@/shared/constants/role.constant";
 
 export const FIELD_TYPES = ["text", "textarea", "number", "money", "date", "dateRange", "time", "select", "user"] as const;
@@ -56,6 +57,7 @@ export const requestTypeInput = z.object({
   defaultUrgency: z.enum(["NORMAL", "URGENT", "VERY_URGENT", "FLASH"]).default("NORMAL"),
   allowOverBudget: z.boolean().default(false),
   requiresRequesterSignature: z.boolean().default(false),
+  outputDocumentKind: z.enum(DOCUMENT_KINDS).nullish().transform((v) => v ?? null),
 });
 
 export const requestTypeUpdateInput = requestTypeInput.extend({ id: z.string().min(1) });

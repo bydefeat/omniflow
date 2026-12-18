@@ -531,3 +531,52 @@ export async function renderIncomingSlip(input: IncomingSlipInput): Promise<Uint
   w.pages.forEach((page) => page.drawText(input.printedText, { x: w.left, y: mm(7), size: 8, font: w.fonts.italic }));
   return w.save();
 }
+
+export type AcceptanceRecordInput = {
+  org: OrgInfo;
+  placeDate: string;
+  sourceLine: string;
+  paymentLine: string;
+  supplier: string;
+  receivers: { name: string; title: string }[];
+  items: { name: string; unit: string; quantity: string; unitPrice: string; amount: string }[];
+  total: string;
+};
+
+export async function renderAcceptanceRecord(input: AcceptanceRecordInput): Promise<Uint8Array> {
+  const w = await PdfWriter.create({ title: `Biên bản nghiệm thu ${input.paymentLine}`.slice(0, 200) });
+  drawNd30Header(w, { parentOrg: input.org.parentName, org: input.org.name, numberText: "Số:        /BB-NT", placeDate: input.placeDate });
+  drawTitleBlock(w, "Biên bản nghiệm thu", "Hàng hóa, dịch vụ");
+  const text = (value: string) =>
+    w.paragraph(value, { align: "justify", indent: BODY.indent, size: 13, leading: 17, spaceAfter: 3 });
+  text(`Căn cứ ${input.sourceLine};`);
+  text(`Căn cứ hàng hóa, dịch vụ thực tế bàn giao, hôm nay các bên gồm:`);
+  labelled(w, "Bên giao (nhà cung cấp):", input.supplier, true);
+  labelled(w, "Bên nhận:", input.org.name, true);
+  for (const person of input.receivers) labelled(w, "Đại diện:", `ông (bà) ${person.name}, ${person.title}`, true);
+  text(`Cùng tiến hành nghiệm thu hàng hóa, dịch vụ phục vụ ${input.paymentLine} như sau:`);
+  const columns = itemColumns(w, false);
+  const rows = input.items.map((item, i) => [String(i + 1), item.name, item.unit, formatQuantity(item.quantity), plainVnd(item.unitPrice), plainVnd(item.amount)]);
+  const total = columns.map(() => "");
+  total[1] = "Tổng cộng (gồm thuế GTGT nếu có)";
+  total[5] = plainVnd(input.total);
+  w.table(columns, [...rows, total], { size: 11, headerSize: 11, rowStyles: [...rows.map(() => undefined), "bold" as const] });
+  w.y -= 6;
+  text(`Bằng chữ: ${readVnd(input.total)}.`);
+  text(
+    "Kết luận: hàng hóa, dịch vụ được bàn giao đúng chủng loại, số lượng, chất lượng và tiến độ theo đơn đã được phê duyệt; bên nhận đồng ý nghiệm thu, làm căn cứ đề nghị thanh toán. Đại diện bên nhận ký số trên hệ thống theo Luật Giao dịch điện tử năm 2023; bản có chữ ký của bên giao (nếu có) được lưu kèm hồ sơ thanh toán.",
+  );
+  const parties = [{ name: "", title: "Đại diện bên giao" }, ...input.receivers.map((r, i) => ({ name: r.name, title: i === 0 ? "Người nhận hàng" : "Trưởng bộ phận" }))];
+  const width = w.width / parties.length;
+  w.y -= 8;
+  w.ensureSpace(mm(40));
+  const top = w.y;
+  parties.forEach((party, i) => {
+    const cx = w.left + width * i + width / 2;
+    w.centerText(party.title.toUpperCase(), cx, top - 12, "bold", 11);
+    w.centerText("(Ký, ghi rõ họ tên)", cx, top - 25, "italic", 9);
+    if (party.name) w.centerText(party.name, cx, top - 25 - mm(24), "bold", 11);
+  });
+  w.y = top - 25 - mm(28);
+  return w.save();
+}

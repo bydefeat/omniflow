@@ -29,7 +29,8 @@ export async function recordAudit(
       | "bank_account"
       | "signing_certificate"
       | "approval_limit"
-      | "holiday";
+      | "holiday"
+      | "supplier";
     targetId?: string | null;
     summary: string;
     changes?: Record<string, unknown>;

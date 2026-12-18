@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  decisionContent,
   formatSymbol,
   generateVerifyCode,
   incomingSituation,
@@ -85,5 +86,57 @@ describe("document helpers", () => {
 
   it("punctuates recipient lists", () => {
     assert.deepEqual(withListPunctuation(["Như trên", "Lưu: VT.", " "]), ["Như trên;", "Lưu: VT."]);
+  });
+});
+
+describe("decision content", () => {
+  const base = {
+    orgName: "Công ty Cổ phần OmniFlow",
+    authority: "Tổng giám đốc Công ty Cổ phần OmniFlow",
+    requestCode: "REQ-2026-0001",
+    requestDate: "18/12/2026",
+    requesterName: "Võ Hoàng Nam",
+    position: "Nhân viên",
+    departmentName: "Công nghệ thông tin",
+    reason: "Thay máy hỏng",
+    formData: {},
+    vatTotal: 0n,
+  };
+
+  it("approves purchases with approved amounts in figures and words", () => {
+    const { subject, content } = decisionContent({
+      ...base,
+      typeCode: "ASSET_BUY",
+      title: "Mua laptop",
+      items: [{ name: "Laptop", unit: "cái", quantity: "2.00", unitPrice: "12870000", amount: "25740000" }],
+      total: 25_740_000n,
+    });
+    assert.equal(subject, "Về việc phê duyệt mua laptop");
+    assert.equal(content.articles?.length, 3);
+    assert.match(content.articles![0], /25\.740\.000 đồng \(bằng chữ: Hai mươi lăm triệu/);
+    assert.match(content.articles![0], /Laptop: 2 cái × 12\.870\.000 đồng/);
+    assert.match(content.articles![1], /biên bản nghiệm thu/);
+    assert.match(content.articles![2], /hiệu lực kể từ ngày ký/);
+    assert.match(content.bases![0], /Điều lệ/);
+    assert.match(content.bases![2], /REQ-2026-0001 ngày 18\/12\/2026 của ông \(bà\) Võ Hoàng Nam/);
+  });
+
+  it("sends staff on business trips", () => {
+    const { subject, content } = decisionContent({
+      ...base,
+      typeCode: "CONG_TAC",
+      title: "Công tác Đà Nẵng",
+      formData: { destination: "Đà Nẵng", purpose: "Triển khai hệ thống", tripDates: ["2026-12-20", "2026-12-22"], companions: "Hồ Minh Tú", estimatedCost: "6000000" },
+      items: [],
+      total: null,
+    });
+    assert.match(subject, /cử ông \(bà\) Võ Hoàng Nam đi công tác/);
+    assert.match(content.articles![0], /cùng Hồ Minh Tú đi công tác tại Đà Nẵng từ ngày 20\/12\/2026 đến hết ngày 22\/12\/2026/);
+    assert.match(content.articles![0], /6\.000\.000 đồng \(bằng chữ: Sáu triệu/);
+  });
+
+  it("approves recruitment plans", () => {
+    const { content } = decisionContent({ ...base, typeCode: "RECRUIT", title: "Tuyển dev", formData: { position: "Lập trình viên", headcount: 2 }, items: [], total: null });
+    assert.match(content.articles![0], /tuyển dụng 2 người cho vị trí Lập trình viên/);
   });
 });

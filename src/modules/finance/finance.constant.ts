@@ -7,6 +7,8 @@ export const EDITABLE_STATUSES = ["DRAFT", "NEEDS_INFO", "RETURNED"];
 export const IN_REVIEW_STATUSES = ["PENDING", "IN_REVIEW"];
 export const APPROVED_STATUSES = ["APPROVED", "COMPLETED"];
 export const VOIDING_CLOSE_REASONS = ["REJECTED", "CANCELLED"];
+export const LINK_ACTIVE_STATUSES = ["IN_REVIEW", "RETURNED", "APPROVED", "COMPLETED"] as const;
+export const PURCHASER_ROLE = "purchaser";
 
 export const FINANCE_KIND_LABELS = {
   PAYMENT: "Đề nghị thanh toán",

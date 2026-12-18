@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
+  boolean,
   check,
   index,
   integer,
@@ -81,6 +82,7 @@ export const requests = pgTable(
     urgency: requestUrgency().notNull().default("NORMAL"),
     round: integer().notNull().default(0),
     clonedFromId: text().references((): AnyPgColumn => requests.id, { onDelete: "set null" }),
+    sourceRequestId: text().references((): AnyPgColumn => requests.id),
     cancelReason: varchar({ length: 500 }),
     submittedAt: timestamp({ withTimezone: true }),
     resubmittedAt: timestamp({ withTimezone: true }),
@@ -90,6 +92,8 @@ export const requests = pgTable(
   (t) => [
     index().on(t.requesterId, t.status),
     index().on(t.status, t.submittedAt),
+    index().on(t.sourceRequestId),
+    check("requests_source_not_self", sql`${t.sourceRequestId} is null or ${t.sourceRequestId} <> ${t.id}`),
     check(
       "requests_code_after_submit",
       sql`(${t.status} = 'DRAFT') or (${t.code} is not null and ${t.submittedAt} is not null)`,
@@ -227,6 +231,7 @@ export const attachments = pgTable(
     removedAt: timestamp({ withTimezone: true }),
     removedById: text().references(() => user.id),
     commentId: text().references(() => requestComments.id, { onDelete: "cascade" }),
+    isAcceptanceRecord: boolean().notNull().default(false),
   },
   (t) => [
     index().on(t.requestId),

@@ -12,6 +12,7 @@ export const financeDetailsInput = z.object({
   requestId: id,
   settlementDueDate: isoDate.nullable().optional(),
   advanceRequestId: id.nullable().optional(),
+  supplierId: id.nullable().optional(),
 });
 
 const invoiceRef = z.object({ templateCode: z.string().trim().max(1), symbol: z.string().trim().max(6), number: z.string().trim().max(8) });
@@ -143,4 +144,33 @@ export const bankAccountInput = z.object({
   holderName: z.string().trim().min(1).max(200),
   accountNo: z.string().trim().max(30),
   consent: z.literal(true, "Cần tích chọn đồng ý xử lý dữ liệu"),
+});
+
+export const linkedDraftInput = z.object({
+  sourceRequestId: z.string().min(1),
+  target: z.enum(["PAYMENT", "ADVANCE"]),
+});
+
+export const acceptanceFileInput = z.object({
+  requestId: z.string().min(1),
+  attachmentId: z.string().min(1).nullable(),
+});
+
+const optionalText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .nullish()
+    .transform((v) => v || null);
+
+export const supplierInput = z.object({
+  id: id.optional(),
+  taxCode: z.string().trim().regex(/^\d{10}(-\d{3})?$/, "Mã số thuế gồm 10 số hoặc 10-3 số"),
+  name: z.string().trim().min(1, "Nhập tên nhà cung cấp").max(300),
+  address: optionalText(300),
+  bankName: optionalText(200),
+  bankAccountNo: optionalText(30),
+  beneficiaryName: optionalText(200),
+  isActive: z.boolean().default(true),
 });

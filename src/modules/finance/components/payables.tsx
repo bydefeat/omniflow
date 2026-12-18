@@ -34,7 +34,21 @@ function VoucherModal({ row, onClose }: { row: PayableRow; onClose: () => void }
   const [problem, setProblem] = useState<string | null>(null);
   const method = Form.useWatch("method", form);
   const payeeType = Form.useWatch("payeeType", form);
-  const remaining = maxVnd(BigInt(row.payableAmount ?? "0") - BigInt(row.committedAmount), 0n);
+  const remaining = maxVnd(BigInt(row.payableAmount ?? "0") - BigInt(row.committedAmount) - BigInt(row.linkedAmount), 0n);
+  const supplierName = row.supplierName ?? row.invoiceSeller;
+  const supplierPayee = Boolean(supplierName) && (row.kind === "PURCHASE" || row.kind === "PAYMENT");
+
+  function choosePayee(type: Values["payeeType"]) {
+    if (type === "EMPLOYEE") return form.setFieldsValue({ payeeName: row.requesterName, payeeAddress: undefined });
+    if (type !== "SUPPLIER" || !supplierName) return;
+    form.setFieldsValue({
+      payeeName: supplierName,
+      payeeAddress: row.supplierAddress ?? undefined,
+      bankName: row.supplierBankName ?? undefined,
+      beneficiaryName: row.supplierBeneficiary ?? undefined,
+      bankAccountNo: undefined,
+    });
+  }
 
   async function submit(values: Values) {
     setSaving(true);
@@ -82,11 +96,18 @@ function VoucherModal({ row, onClose }: { row: PayableRow; onClose: () => void }
         onFinish={submit}
         initialValues={{
           method: "TRANSFER",
-          payeeType: "EMPLOYEE",
-          payeeName: row.requesterName,
+          ...(supplierPayee
+            ? {
+                payeeType: "SUPPLIER",
+                payeeName: supplierName,
+                payeeAddress: row.supplierAddress ?? undefined,
+                bankName: row.supplierBankName ?? undefined,
+                beneficiaryName: row.supplierBeneficiary ?? undefined,
+              }
+            : { payeeType: "EMPLOYEE", payeeName: row.requesterName }),
           amount: remaining.toString(),
-          description: row.title,
-          attachedDocuments: 0,
+          description: (row.approvedLines ? `${row.title}: ${row.approvedLines}` : row.title).slice(0, 500),
+          attachedDocuments: row.attachedDocuments,
         }}
       >
         <Form.Item name="method" label="Hình thức chi">
@@ -95,7 +116,7 @@ function VoucherModal({ row, onClose }: { row: PayableRow; onClose: () => void }
         <Form.Item name="payeeType" label="Người nhận">
           <Radio.Group
             options={Object.entries(PAYEE_TYPE_LABELS).map(([value, label]) => ({ value, label }))}
-            onChange={(e) => e.target.value === "EMPLOYEE" && form.setFieldValue("payeeName", row.requesterName)}
+            onChange={(e) => choosePayee(e.target.value)}
           />
         </Form.Item>
         <div className="grid grid-cols-2 gap-x-3">
@@ -114,7 +135,12 @@ function VoucherModal({ row, onClose }: { row: PayableRow; onClose: () => void }
             <Form.Item name="bankName" label="Ngân hàng" rules={[{ required: true }]}>
               <Input maxLength={200} />
             </Form.Item>
-            <Form.Item name="bankAccountNo" label="Số tài khoản" rules={[{ required: true, pattern: /^[\d\s]{6,30}$/, message: "6–20 chữ số" }]}>
+            <Form.Item
+              name="bankAccountNo"
+              label="Số tài khoản"
+              extra={payeeType === "SUPPLIER" && row.supplierBankLast4 ? `Để trống: dùng tài khoản ****${row.supplierBankLast4} trong danh mục nhà cung cấp` : undefined}
+              rules={[{ required: !(payeeType === "SUPPLIER" && row.supplierBankLast4), pattern: /^[\d\s]{6,30}$/, message: "6–20 chữ số" }]}
+            >
               <Input maxLength={30} autoComplete="off" />
             </Form.Item>
             <Form.Item name="beneficiaryName" label="Tên người thụ hưởng" rules={[{ required: true }]}>

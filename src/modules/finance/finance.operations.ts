@@ -24,6 +24,7 @@ import {
   IN_REVIEW_STATUSES,
   ORGANIZATION,
   SENSITIVE_DATA_ROLES,
+  PURCHASER_ROLE,
   VOUCHER_PREPARER_ROLES,
   VOUCHER_SERIES,
 } from "./finance.constant";
@@ -36,12 +37,14 @@ import {
   loadSettings,
   loadTypeSettings,
   lockBudget,
+  committedAmount,
+  linkedClaims,
   type LockedRequest,
   lockRequest,
   postEntry,
   reservedForRequest,
   resolveBudgetId,
-  syncReservation,
+  syncLinkedReservation,
   type Tx,
   vnd,
 } from "./finance.ledger";
@@ -57,6 +60,7 @@ import {
   requestFinance,
   requestInvoices,
   spendingAuthorizations,
+  suppliers,
   voucherCounters,
   voucherReceipts,
 } from "./finance.schema";
@@ -71,6 +75,8 @@ import {
   segregationProblem,
   splitPurchaseWarning,
   voucherCode,
+  isValidTaxCode,
+  voucherInvoiceProblem,
   voucherMethodProblem,
   vnDate,
   vnYear,
@@ -105,7 +111,7 @@ async function approverIdsOf(tx: Tx, requestId: string) {
 export async function saveFinanceDetails(
   tx: Tx,
   actor: Actor,
-  input: { requestId: string; settlementDueDate?: string | null; advanceRequestId?: string | null },
+  input: { requestId: string; settlementDueDate?: string | null; advanceRequestId?: string | null; supplierId?: string | null },
 ) {
   const request = await lockRequest(tx, input.requestId);
   if (request.requesterId !== actor.id) deny("Chỉ người làm đơn được sửa thông tin này");
@@ -113,6 +119,13 @@ export async function saveFinanceDetails(
   const type = await loadTypeSettings(tx, request.requestTypeId);
   if (!type) reject("Loại đơn này không có thông tin tài chính");
   await ensureRequestFinance(tx, request.id);
+  if (input.supplierId !== undefined && (type.kind === "PURCHASE" || type.kind === "PAYMENT")) {
+    if (input.supplierId) {
+      const [supplier] = await tx.select({ isActive: suppliers.isActive }).from(suppliers).where(eq(suppliers.id, input.supplierId));
+      if (!supplier?.isActive) reject("Nhà cung cấp không tồn tại hoặc đã ngừng giao dịch");
+    }
+    await tx.update(requestFinance).set({ supplierId: input.supplierId }).where(eq(requestFinance.requestId, request.id));
+  }
   if (type.kind === "ADVANCE") {
     await tx
       .update(requestFinance)
@@ -456,7 +469,7 @@ export async function reduceApprovedItems(tx: Tx, actor: Actor, requestId: strin
     ? vnd((await tx.select({ paid: requests.paidAmount }).from(requests).where(eq(requests.id, rf.advanceRequestId)))[0]?.paid)
     : 0n;
   const target = type.kind === "SETTLEMENT" ? (after.approved > advancePaid ? after.approved - advancePaid : 0n) : after.approved;
-  await syncReservation(tx, request, target, actor, "duyệt giảm");
+  await syncLinkedReservation(tx, request, target, actor, "duyệt giảm");
   return { before: before.approved, after: after.approved };
 }
 
@@ -468,17 +481,6 @@ async function lockVoucher(tx: Tx, voucherId: string) {
   const request = await lockRequest(tx, target.requestId);
   const [voucher] = await tx.select().from(paymentVouchers).where(eq(paymentVouchers.id, voucherId)).for("update");
   return { request, voucher };
-}
-
-async function committedAmount(tx: Tx, requestId: string) {
-  const [row] = await tx
-    .select({
-      payments: sql<string>`coalesce(sum(${paymentVouchers.amount}) filter (where ${paymentVouchers.kind} = 'PAYMENT' and ${paymentVouchers.status} <> 'VOIDED'), 0)::text`,
-      reversals: sql<string>`coalesce(sum(${paymentVouchers.amount}) filter (where ${paymentVouchers.kind} = 'REVERSAL' and ${paymentVouchers.status} = 'CONFIRMED'), 0)::text`,
-    })
-    .from(paymentVouchers)
-    .where(eq(paymentVouchers.requestId, requestId));
-  return vnd(row.payments) - vnd(row.reversals);
 }
 
 async function nextVoucherNumber(tx: Tx, series: string, year: number) {
@@ -521,9 +523,12 @@ export async function prepareVoucher(tx: Tx, actor: Actor, input: VoucherInput) 
   const amount = parseVnd(input.amount);
   if (amount <= 0n) reject("Số tiền chi phải lớn hơn 0");
   const committed = await committedAmount(tx, request.id);
-  const remaining = vnd(request.payableAmount) - committed;
+  const linked = await linkedClaims(tx, request.id);
+  const remaining = vnd(request.payableAmount) - committed - linked;
   if (amount > remaining) {
-    conflict(`Số tiền ${formatVnd(amount)} vượt số còn được lập phiếu ${formatVnd(remaining > 0n ? remaining : 0n)} (phải chi ${formatVnd(vnd(request.payableAmount))})`);
+    conflict(
+      `Số tiền ${formatVnd(amount)} vượt số còn được lập phiếu ${formatVnd(remaining > 0n ? remaining : 0n)} (phải chi ${formatVnd(vnd(request.payableAmount))}${linked > 0n ? `, đã chuyển ${formatVnd(linked)} sang các đề nghị thanh toán lập từ đơn này` : ""})`,
+    );
   }
   if (!input.payeeName.trim() || !input.description.trim()) reject("Phiếu chi phải có người nhận tiền và lý do chi");
 
@@ -544,6 +549,12 @@ export async function prepareVoucher(tx: Tx, actor: Actor, input: VoucherInput) 
     nonCashThreshold: parseVnd(settings.nonCashVatThreshold),
   });
   if (methodProblem) reject(methodProblem);
+  const invoiceProblem = voucherInvoiceProblem({
+    invoiceCount: invoices.length,
+    invoiceTotal: invoices.reduce((sum, i) => sum + vnd(i.totalAmount), 0n),
+    committedAfter: committed + amount,
+  });
+  if (invoiceProblem) conflict(invoiceProblem);
 
   let payeeUserId: string | null = null;
   let bankAccountId: string | null = null;
@@ -561,6 +572,17 @@ export async function prepareVoucher(tx: Tx, actor: Actor, input: VoucherInput) 
       bankAccountId = account.id;
       bank = { bankName: account.bankName, encrypted: account.accountNoEncrypted, last4: account.accountLast4, beneficiaryName: account.holderName };
     }
+  } else if (input.method === "TRANSFER" && input.payeeType === "SUPPLIER" && !input.bankAccountNo?.trim()) {
+    const rf = await loadRequestFinance(tx, request.id);
+    const [supplier] = rf?.supplierId ? await tx.select().from(suppliers).where(eq(suppliers.id, rf.supplierId)) : [];
+    if (!supplier?.bankAccountNoEncrypted) reject("Nhà cung cấp của đơn chưa khai báo tài khoản; nhập số tài khoản người thụ hưởng");
+    if (input.payeeName.trim() !== supplier.name) reject(`Người nhận tiền phải là nhà cung cấp của đơn (${supplier.name})`);
+    bank = {
+      bankName: supplier.bankName!,
+      encrypted: supplier.bankAccountNoEncrypted,
+      last4: supplier.bankAccountLast4!,
+      beneficiaryName: supplier.beneficiaryName!,
+    };
   } else if (input.method === "TRANSFER") {
     const accountNo = (input.bankAccountNo ?? "").replace(/\s/g, "");
     if (!/^\d{6,20}$/.test(accountNo)) reject("Số tài khoản người thụ hưởng gồm 6 đến 20 chữ số");
@@ -1165,4 +1187,53 @@ export async function revealVoucherAccount(tx: Tx, actor: Actor, voucherId: stri
 
 export function decryptAccountForPrint(encrypted: string | null) {
   return encrypted ? decryptField(encrypted, BANK_CONTEXT) : null;
+}
+
+export const SUPPLIER_EDITOR_ROLES = [...VOUCHER_PREPARER_ROLES, PURCHASER_ROLE, "admin"] as const;
+
+export async function saveSupplier(
+  tx: Tx,
+  actor: Actor,
+  input: {
+    id?: string;
+    taxCode: string;
+    name: string;
+    address: string | null;
+    bankName: string | null;
+    bankAccountNo: string | null;
+    beneficiaryName: string | null;
+    isActive: boolean;
+  },
+) {
+  if (!hasAnyRole(actor, SUPPLIER_EDITOR_ROLES)) deny("Chỉ kế toán hoặc nhân viên mua hàng được sửa danh mục nhà cung cấp");
+  const taxCode = input.taxCode.trim();
+  if (!isValidTaxCode(taxCode)) reject("Mã số thuế không hợp lệ (sai số kiểm tra)");
+  const accountNo = input.bankAccountNo?.replace(/\s/g, "") || null;
+  if (accountNo && !/^\d{6,20}$/.test(accountNo)) reject("Số tài khoản gồm 6 đến 20 chữ số");
+  if (accountNo && (!input.bankName?.trim() || !input.beneficiaryName?.trim())) reject("Nhập ngân hàng và tên người thụ hưởng kèm số tài khoản");
+  const values = {
+    taxCode,
+    name: input.name.trim(),
+    address: input.address?.trim() || null,
+    bankName: input.bankName?.trim() || null,
+    beneficiaryName: input.beneficiaryName?.trim().toUpperCase() || null,
+    isActive: input.isActive,
+    ...(accountNo ? { bankAccountNoEncrypted: encryptField(accountNo, BANK_CONTEXT), bankAccountLast4: accountNo.slice(-4) } : {}),
+  };
+  try {
+    const [row] = input.id
+      ? await tx.update(suppliers).set(values).where(eq(suppliers.id, input.id)).returning({ id: suppliers.id })
+      : await tx.insert(suppliers).values({ ...values, createdById: actor.id }).returning({ id: suppliers.id });
+    if (!row) throw new ActionError("NOT_FOUND", "Không tìm thấy nhà cung cấp");
+    await recordAudit(tx, actor, {
+      action: "SUPPLIER_SAVED",
+      targetType: "supplier",
+      targetId: row.id,
+      summary: `${input.id ? "Sửa" : "Thêm"} nhà cung cấp ${values.name} (MST ${taxCode})${accountNo ? `, tài khoản ****${accountNo.slice(-4)}` : ""}`,
+    });
+    return row;
+  } catch (error) {
+    if (pgErrorCode(error) === PG_ERRORS.UNIQUE) conflict(`Đã có nhà cung cấp mã số thuế ${taxCode}`);
+    throw error;
+  }
 }

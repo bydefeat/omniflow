@@ -8,7 +8,7 @@ import { user } from "@/modules/users/users.schema";
 import { buildFormValidator, type FormField } from "@/modules/request-types/request-types.validation";
 import { ActionError, authedProcedure } from "@/shared/libs/action.lib";
 import { db } from "@/shared/libs/db.lib";
-import { computeLine, computeTotals, isVatRate, normalizeQuantity, parseVnd } from "@/shared/libs/money.lib";
+import { isVatRate } from "@/shared/libs/money.lib";
 import { deleteStoredFile, readStoredFile, saveFile } from "@/shared/libs/storage.lib";
 
 import {
@@ -16,13 +16,13 @@ import {
   ATTACHMENT_MAX_COUNT,
   type RequestStatus,
 } from "./requests.constant";
+import { replaceItems } from "./requests.items";
 import { attachments, requestFollowers, requestItems, requestRevisions, requests } from "./requests.schema";
 import { isAllowedAttachmentName, resolveAttachmentType } from "./requests.service";
 import {
   attachmentIdInput,
   attachmentUploadInput,
   cloneInput,
-  type LineItemInput,
   requestDraftInput,
   requestDraftUpdateInput,
   requestIdInput,
@@ -63,37 +63,6 @@ async function replaceFollowers(tx: Tx, requestId: string, requesterId: string, 
   if (ids.length === 0) return;
   const valid = await tx.select({ id: user.id }).from(user).where(inArray(user.id, ids));
   if (valid.length) await tx.insert(requestFollowers).values(valid.map((u) => ({ requestId, userId: u.id })));
-}
-
-async function replaceItems(tx: Tx, requestId: string, items: LineItemInput[], hasLineItems: boolean) {
-  await tx.delete(requestItems).where(eq(requestItems.requestId, requestId));
-  const kept = hasLineItems ? items : [];
-  const lines = kept.map((item) => computeLine(item));
-  const rows = kept.map((item, index) => {
-    const line = lines[index];
-    return {
-      requestId,
-      sortOrder: index + 1,
-      name: item.name,
-      unit: item.unit,
-      quantity: normalizeQuantity(item.quantity),
-      unitPrice: parseVnd(item.unitPrice).toString(),
-      vatRate: item.vatRate,
-      amount: line.amount.toString(),
-      taxAmount: line.taxAmount.toString(),
-      totalAmount: line.totalAmount.toString(),
-    };
-  });
-  if (rows.length > 0) await tx.insert(requestItems).values(rows);
-  const totals = hasLineItems ? computeTotals(lines) : null;
-  await tx
-    .update(requests)
-    .set({
-      subtotalAmount: totals?.amount.toString() ?? null,
-      taxAmount: totals?.taxAmount.toString() ?? null,
-      totalAmount: totals?.totalAmount.toString() ?? null,
-    })
-    .where(eq(requests.id, requestId));
 }
 
 const EDITABLE: RequestStatus[] = ["DRAFT", "RETURNED"];

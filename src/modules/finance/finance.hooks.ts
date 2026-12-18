@@ -3,7 +3,7 @@ import { and, count, eq, isNull, ne, sql } from "drizzle-orm";
 import { recordAudit } from "@/modules/audit/audit.service";
 import { attachments, requestItems, requests } from "@/modules/requests/requests.schema";
 import { ActionError } from "@/shared/libs/action.lib";
-import { formatVnd, type Vnd } from "@/shared/libs/money.lib";
+import { formatVnd, maxVnd, type Vnd } from "@/shared/libs/money.lib";
 
 import { IN_REVIEW_STATUSES, VOIDING_CLOSE_REASONS } from "./finance.constant";
 import {
@@ -18,15 +18,18 @@ import {
   lockRequest,
   reservedForRequest,
   resolveBudgetId,
-  syncReservation,
+  sourceReservation,
+  syncLinkedReservation,
   type Tx,
   vnd,
 } from "./finance.ledger";
+import { validateLinked } from "./finance.links";
 import { advances, budgets, expenseCategories, financeTypeSettings, itemReductions, requestFinance, requestInvoices } from "./finance.schema";
 import {
   advanceDueDateProblem,
   advanceEligibilityProblem,
   budgetAvailability,
+  invoiceComparison,
   invoiceTotalProblem,
   paymentStatusOf,
   reviewReservationTarget,
@@ -64,7 +67,8 @@ export async function computeOverBudget(tx: Tx, requestId: string): Promise<Over
   const type = await loadTypeSettings(tx, request.requestTypeId);
   if (!type) return null;
   const target = await reviewTarget(tx, request, type.kind);
-  const required = target - (await reservedForRequest(tx, requestId));
+  const need = target - (await reservedForRequest(tx, requestId));
+  const required = need > 0n ? maxVnd(0n, need - (await sourceReservation(tx, requestId))) : need;
   const budgetId = await resolveBudgetId(tx, request, false);
   if (budgetId) await lockBudget(tx, budgetId);
   const [budget] = budgetId ? await tx.select().from(budgets).where(eq(budgets.id, budgetId)) : [];
@@ -98,6 +102,7 @@ export async function beforeSubmitValidate(tx: Tx, requestId: string): Promise<{
   const request = await lockRequest(tx, requestId);
   const type = await loadTypeSettings(tx, request.requestTypeId);
   if (!type) return { warnings: [] };
+  await validateLinked(tx, { id: request.id, requesterId: request.requesterId, kind: type.kind });
   const settings = await loadSettings(tx);
   const today = vnDate();
   const warnings: string[] = [];
@@ -139,6 +144,13 @@ export async function beforeSubmitValidate(tx: Tx, requestId: string): Promise<{
     );
     if (problem) fail(problem);
   }
+  const mismatch = invoiceComparison({
+    invoiceTotal: invoices.reduce((sum, i) => sum + vnd(i.totalAmount), 0n),
+    invoiceCount: invoices.length,
+    proposed: totals.total,
+    approved: null,
+  });
+  if (mismatch && !type.requireInvoices) warnings.push(mismatch);
   const flagged = invoices.filter((i) => i.vatNonDeductible || i.citNonDeductible);
   if (flagged.length > 0) {
     warnings.push(`${flagged.length} hóa đơn bị gắn cờ không được khấu trừ thuế hoặc không được tính chi phí được trừ`);
@@ -222,7 +234,7 @@ export async function onSubmitted(tx: Tx, requestId: string, actorId?: string) {
   if (!type) return;
   await freezeProposal(tx, requestId);
   const actor = await loadActor(tx, actorId ?? request.requesterId);
-  await syncReservation(tx, request, await reviewTarget(tx, request, type.kind), actor, "nộp đơn");
+  await syncLinkedReservation(tx, request, await reviewTarget(tx, request, type.kind), actor, "nộp đơn");
 }
 
 export async function onResubmitted(tx: Tx, requestId: string, actorId?: string) {
@@ -239,7 +251,7 @@ export async function onResubmitted(tx: Tx, requestId: string, actorId?: string)
   ]);
   await freezeProposal(tx, requestId);
   const actor = await loadActor(tx, actorId ?? request.requesterId);
-  await syncReservation(tx, request, await reviewTarget(tx, request, type.kind), actor, "trình lại sau khi sửa");
+  await syncLinkedReservation(tx, request, await reviewTarget(tx, request, type.kind), actor, "trình lại sau khi sửa");
   return { requiresFullReview: Boolean(reduced && edited) };
 }
 
@@ -298,7 +310,7 @@ export async function onFinalApproved(tx: Tx, requestId: string, actorId?: strin
       summary: `${request.code}: mở khoản tạm ứng ${formatVnd(approved)}, hạn hoàn ứng ${rf.settlementDueDate}`,
     });
   }
-  await syncReservation(tx, { ...request, approvedAmount: approved.toString() }, payable, actor, "chốt số được duyệt");
+  await syncLinkedReservation(tx, { ...request, approvedAmount: approved.toString() }, payable, actor, "chốt số được duyệt");
 }
 
 export async function onClosed(tx: Tx, requestId: string, reason: string, actorId?: string) {
@@ -309,7 +321,7 @@ export async function onClosed(tx: Tx, requestId: string, reason: string, actorI
   if (request.approvedAmount != null) throw new ActionError("CONFLICT", `Đơn ${request.code} đã chốt số tiền duyệt, không đóng được`);
   const actor = await loadActor(tx, actorId);
   const reserved = await reservedForRequest(tx, requestId);
-  if (reserved !== 0n) await syncReservation(tx, request, 0n, actor, `đơn ${reason.toLowerCase()}`);
+  if (reserved !== 0n) await syncLinkedReservation(tx, request, 0n, actor, `đơn ${reason.toLowerCase()}`);
   if (!VOIDING_CLOSE_REASONS.includes(reason)) return;
   const voidReason = reason === "REJECTED" ? "Đơn bị từ chối" : "Đơn đã hủy";
   const voided = await tx

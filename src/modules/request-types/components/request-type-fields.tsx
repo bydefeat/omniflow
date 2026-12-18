@@ -2,6 +2,8 @@
 
 import { Form, Input, InputNumber, Select, Switch } from "antd";
 
+import { DOCUMENT_KIND_META, DOCUMENT_KINDS } from "@/modules/documents/documents.constant";
+
 import { URGENCY_META } from "../request-types.constant";
 
 export function RequestTypeFields() {
@@ -61,6 +63,17 @@ export function RequestTypeFields() {
           <Switch />
         </Form.Item>
       </div>
+      <Form.Item
+        name="outputDocumentKind"
+        label="Văn bản phát hành khi duyệt xong"
+        extra="Đơn được duyệt bước cuối sẽ tự sinh văn bản này, chuyển văn thư cấp số và lãnh đạo ký ban hành. Để trống nếu không cần văn bản."
+      >
+        <Select
+          allowClear
+          placeholder="Không phát hành văn bản"
+          options={DOCUMENT_KINDS.map((value) => ({ value, label: DOCUMENT_KIND_META[value].label }))}
+        />
+      </Form.Item>
     </>
   );
 }
