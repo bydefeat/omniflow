@@ -18,6 +18,11 @@ export const notificationType = pgEnum("notification_type", [
   "REQUEST_CANCELLED",
   "REQUEST_RETURNED",
   "APPROVAL_OVERDUE",
+  "APPROVAL_ESCALATED",
+  "REQUEST_PROGRESS",
+  "CONSULT_REQUESTED",
+  "CONSULT_ANSWERED",
+  "REQUEST_COMMENTED",
 ]);
 
 export const notifications = pgTable(

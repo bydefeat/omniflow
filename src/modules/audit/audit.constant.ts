@@ -17,6 +17,20 @@ export const AUDIT_ACTION_LABELS = {
   APPROVAL_REASSIGNED: "Giao lại người duyệt",
   DELEGATION_CREATED: "Tạo ủy quyền thay",
   DELEGATION_CANCELLED: "Hủy ủy quyền",
+  APPROVAL_LIMIT_SAVED: "Lưu hạn mức phê duyệt",
+  APPROVAL_LIMIT_DELETED: "Xóa hạn mức phê duyệt",
+  REQUEST_SUBMITTED: "Nộp đơn",
+  REQUEST_APPROVED: "Duyệt đơn",
+  REQUEST_REJECTED: "Từ chối đơn",
+  REQUEST_RETURNED: "Trả lại đơn",
+  REQUEST_RESUBMITTED: "Trình lại đơn",
+  REQUEST_WITHDRAWN: "Rút đơn",
+  REQUEST_CANCELLED: "Hủy đơn",
+  REQUEST_CLONED: "Nhân bản đơn",
+  REQUEST_CONSULTED: "Xin ý kiến",
+  REQUEST_CONSULT_ANSWERED: "Cho ý kiến",
+  REQUEST_SIGNED: "Ký duyệt",
+  APPROVAL_ESCALATED: "Leo thang lượt duyệt",
 } as const;
 
 export type AuditAction = keyof typeof AUDIT_ACTION_LABELS;

@@ -13,7 +13,7 @@ export async function recordAudit(
   actor: AuditActor,
   entry: {
     action: AuditAction;
-    targetType: "user" | "department" | "request_type" | "approval" | "delegation";
+    targetType: "user" | "department" | "request_type" | "approval" | "delegation" | "request" | "approval_limit";
     targetId?: string | null;
     summary: string;
     changes?: Record<string, unknown>;
@@ -27,8 +27,16 @@ export async function recordAudit(
     targetId: entry.targetId ?? null,
     summary: entry.summary.slice(0, 500),
     changes: entry.changes,
-    ipAddress: await clientIp(),
+    ipAddress: await safeClientIp(),
   });
+}
+
+async function safeClientIp() {
+  try {
+    return await clientIp();
+  } catch {
+    return null;
+  }
 }
 
 export function diff<T extends Record<string, unknown>>(before: T, after: Partial<T>) {

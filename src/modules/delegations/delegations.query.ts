@@ -21,23 +21,24 @@ export async function getActiveDelegators(delegateId: string) {
         eq(delegations.status, "ACTIVE"),
         lte(delegations.startsAt, sql`now()`),
         gt(delegations.endsAt, sql`now()`),
-        sql`${user.banned} is not true`,
       ),
     );
   return rows.map((r) => ({ id: r.id, name: r.name, roles: parseRoles(r.role) }));
 }
 
-export async function getActiveDelegates(delegatorIds: string[]) {
+export async function getActiveDelegates(delegatorIds: string[], executor: Pick<typeof db, "select"> = db) {
   if (delegatorIds.length === 0) return [];
-  return db
+  return executor
     .select({ delegatorId: delegations.delegatorId, delegateId: delegations.delegateId })
     .from(delegations)
+    .innerJoin(user, eq(user.id, delegations.delegateId))
     .where(
       and(
         inArray(delegations.delegatorId, delegatorIds),
         eq(delegations.status, "ACTIVE"),
         lte(delegations.startsAt, sql`now()`),
         gt(delegations.endsAt, sql`now()`),
+        sql`${user.banned} is not true`,
       ),
     );
 }

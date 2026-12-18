@@ -28,7 +28,7 @@ export function ReassignApproval({ round, users }: { round: WaitingRound; users:
   }
 
   return (
-    <Card title={`Giao lại người duyệt · ${round.stepName}`}>
+    <Card title={`Giao lại · ${round.stepName} · ${round.approverName ?? "chưa có người"}`}>
       {round.unassignable && (
         <Alert
           type="warning"
