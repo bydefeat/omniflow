@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 
 import { getActiveDelegates } from "@/modules/delegations/delegations.query";
+import { loadHolidaySet } from "@/modules/leave/leave.query";
 import { notifications } from "@/modules/notifications/notifications.schema";
 import { requestFollowers, requests } from "@/modules/requests/requests.schema";
 import { user } from "@/modules/users/users.schema";
@@ -143,25 +144,36 @@ export async function sendOverdueReminders() {
   }
 }
 
-const overdueForEscalation = sql`(${stepInstances.config} ->> 'escalateAfterHours') is not null
-  and ${approvals.createdAt} + make_interval(hours => (${stepInstances.config} ->> 'escalateAfterHours')::int) < now()`;
+async function overdueForEscalation(tx: Tx) {
+  const rows = await tx
+    .select({
+      id: approvals.id,
+      requestId: approvals.requestId,
+      createdAt: approvals.createdAt,
+      hours: sql<number>`(${stepInstances.config} ->> 'escalateAfterHours')::int`,
+    })
+    .from(approvals)
+    .innerJoin(stepInstances, eq(stepInstances.id, approvals.stepInstanceId))
+    .innerJoin(requests, eq(requests.id, approvals.requestId))
+    .where(
+      and(
+        eq(approvals.result, "WAITING"),
+        eq(stepInstances.status, "ACTIVE"),
+        eq(requests.status, "IN_REVIEW"),
+        sql`(${stepInstances.config} ->> 'escalateAfterHours') is not null`,
+      ),
+    );
+  const holidays = await loadHolidaySet(tx);
+  const now = Date.now();
+  return rows.filter((r) => computeDueAt(r.createdAt, r.hours, holidays).getTime() < now);
+}
 
 export async function escalateOverdueApprovals() {
   return db.transaction(async (tx) => {
-    const candidates = await tx
-      .selectDistinct({ requestId: approvals.requestId })
-      .from(approvals)
-      .innerJoin(stepInstances, eq(stepInstances.id, approvals.stepInstanceId))
-      .innerJoin(requests, eq(requests.id, approvals.requestId))
-      .where(
-        and(
-          eq(approvals.result, "WAITING"),
-          eq(stepInstances.status, "ACTIVE"),
-          eq(requests.status, "IN_REVIEW"),
-          overdueForEscalation,
-        ),
-      );
-    if (candidates.length === 0) return 0;
+    const overdue = await overdueForEscalation(tx);
+    const overdueIds = overdue.map((r) => r.id);
+    const requestIds = [...new Set(overdue.map((r) => r.requestId))];
+    if (requestIds.length === 0) return 0;
     const locked = await tx
       .select({
         id: requests.id,
@@ -171,10 +183,11 @@ export async function escalateOverdueApprovals() {
         snapshot: requests.snapshot,
       })
       .from(requests)
-      .where(and(inArray(requests.id, candidates.map((c) => c.requestId)), eq(requests.status, "IN_REVIEW")))
+      .where(and(inArray(requests.id, requestIds), eq(requests.status, "IN_REVIEW")))
       .for("update", { skipLocked: true });
 
     const outbox: Outbox = [];
+    const holidays = await loadHolidaySet(tx);
     let count = 0;
     for (const request of locked) {
       const rows = await tx
@@ -198,7 +211,7 @@ export async function escalateOverdueApprovals() {
             eq(approvals.requestId, request.id),
             eq(approvals.result, "WAITING"),
             eq(stepInstances.status, "ACTIVE"),
-            overdueForEscalation,
+            inArray(approvals.id, overdueIds),
           ),
         )
         .for("update", { of: approvals });
@@ -231,7 +244,7 @@ export async function escalateOverdueApprovals() {
             approverId: manager.id,
             required: row.required,
             escalatedFromId: row.id,
-            dueAt: computeDueAt(now, row.slaHours ?? request.snapshot?.slaHours ?? 24),
+            dueAt: computeDueAt(now, row.slaHours ?? request.snapshot?.slaHours ?? 24, holidays),
           });
         }
         await notify(tx, outbox, await withDelegates(tx, [manager.id], request.requesterId), {

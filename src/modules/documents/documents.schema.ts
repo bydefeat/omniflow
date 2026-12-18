@@ -105,6 +105,7 @@ export type DocumentContent = {
     place: string;
     from: string;
     to: string;
+    days?: number | null;
     handover: string | null;
     requestCode: string | null;
     requestDate: string | null;

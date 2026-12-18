@@ -2,6 +2,7 @@ import {
   type AnyPgColumn,
   bigint,
   boolean,
+  date,
   index,
   integer,
   pgTable,
@@ -37,6 +38,7 @@ export const user = pgTable(
     managerId: text().references((): AnyPgColumn => user.id, {
       onDelete: "set null",
     }),
+    hiredOn: date({ mode: "string" }),
   },
   (t) => [index().on(t.departmentId), index().on(t.managerId)],
 );

@@ -346,5 +346,5 @@ describe("money helpers", () => {
   });
   it("canonical JSON sorts keys", () => assert.equal(canonicalJson({ b: 1, a: { d: 2n, c: [1] } }), '{"a":{"c":[1],"d":"2"},"b":1}'));
   it("computes due time from SLA hours", () =>
-    assert.equal(computeDueAt(new Date("2026-01-01T00:00:00Z"), 24).toISOString(), "2026-01-02T00:00:00.000Z"));
+    assert.equal(computeDueAt(new Date("2026-01-01T00:00:00Z"), 24, new Set(["2026-01-01"])).toISOString(), "2026-01-06T07:00:00.000Z"));
 });

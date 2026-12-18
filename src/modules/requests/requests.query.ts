@@ -8,6 +8,13 @@ import { escapeLike, PAGE_SIZE } from "@/shared/libs/list-params.lib";
 
 import type { RequestStatus } from "./requests.constant";
 import { attachments, requestFollowers, requestItems, requestRevisions, requests } from "./requests.schema";
+import { userFieldIds } from "./requests.service";
+
+export async function loadUserNames(ids: string[]) {
+  if (ids.length === 0) return {};
+  const rows = await db.select({ id: user.id, name: user.name }).from(user).where(inArray(user.id, ids));
+  return Object.fromEntries(rows.map((r) => [r.id, r.name])) as Record<string, string>;
+}
 
 const attachmentColumns = {
   id: attachments.id,
@@ -132,16 +139,19 @@ export async function getRequestDetail(requestId: string) {
     .where(eq(requests.id, requestId));
   if (!request) return null;
   const { typeFormSchema, typeHasLineItems, snapshot, ...rest } = request;
+  const formSchema = snapshot?.formSchema ?? typeFormSchema;
+  const revisions = await db
+    .select()
+    .from(requestRevisions)
+    .where(eq(requestRevisions.requestId, requestId))
+    .orderBy(desc(requestRevisions.revision));
   return {
     ...rest,
-    formSchema: snapshot?.formSchema ?? typeFormSchema,
+    formSchema,
     hasLineItems: snapshot?.hasLineItems ?? typeHasLineItems,
     ...(await loadChildren(requestId, { withRemoved: true })),
-    revisions: await db
-      .select()
-      .from(requestRevisions)
-      .where(eq(requestRevisions.requestId, requestId))
-      .orderBy(desc(requestRevisions.revision)),
+    revisions,
+    userNames: await loadUserNames(userFieldIds(formSchema, rest.formData, ...revisions.map((r) => r.formData))),
   };
 }
 

@@ -4,6 +4,7 @@ import { and, asc, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import { approvals, stepInstances } from "@/modules/approvals/approvals.schema";
+import { leaveRecords } from "@/modules/leave/leave.schema";
 import { signerProfiles, signingAuthorizations } from "@/modules/signatures/signatures.schema";
 import { departments } from "@/modules/departments/departments.schema";
 import { requestTypes } from "@/modules/request-types/request-types.schema";
@@ -478,6 +479,13 @@ export async function createDocumentFromRequest(tx: Tx, requestId: string, optio
   if (kind === "GIAY_NGHI_PHEP") {
     const dates = request.formData.leaveDates;
     const [from, to] = Array.isArray(dates) ? dates : [dates, dates];
+    const handoverId = request.formData.handover;
+    const [[record], [handover]] = await Promise.all([
+      tx.select({ days: leaveRecords.days }).from(leaveRecords).where(eq(leaveRecords.requestId, requestId)),
+      typeof handoverId === "string" && handoverId
+        ? tx.select({ name: user.name }).from(user).where(eq(user.id, handoverId))
+        : [],
+    ]);
     subject = `Cấp giấy nghỉ phép cho ông (bà) ${row.requesterName}`;
     content = {
       leave: {
@@ -488,7 +496,8 @@ export async function createDocumentFromRequest(tx: Tx, requestId: string, optio
         place: formValue(request.formData.leavePlace ?? request.formData.place ?? "Hà Nội"),
         from: formValue(from),
         to: formValue(to),
-        handover: request.formData.handover ? formValue(request.formData.handover) : null,
+        days: record?.days ?? null,
+        handover: handover?.name ?? (typeof handoverId === "string" && handoverId ? formValue(handoverId) : null),
         requestCode: request.code,
         requestDate: request.submittedAt ? formatDate(request.submittedAt) : null,
       },

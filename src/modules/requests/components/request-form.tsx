@@ -5,6 +5,9 @@ import { Alert, App, Button, Card, Checkbox, Empty, Form, Input, Modal, Select, 
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
+import { LeaveFormHint } from "@/modules/leave/components/leave-form-hint";
+import { LEAVE_FORM_KEYS } from "@/modules/leave/leave.constant";
+import type { LeaveFormContext } from "@/modules/leave/leave.query";
 import { URGENCY_META } from "@/modules/request-types/request-types.constant";
 import type { ActiveRequestType } from "@/modules/request-types/request-types.query";
 import type { Urgency } from "@/modules/request-types/request-types.validation";
@@ -30,6 +33,7 @@ type Props = {
   previewAction: PreviewRouteAction;
   users: { id: string; name: string; employeeCode: string }[];
   resubmit?: boolean;
+  leave?: LeaveFormContext;
 };
 
 type Values = {
@@ -49,7 +53,7 @@ function firstFieldError(error: unknown) {
   return Object.values(fieldErrors ?? {}).flat().find(Boolean);
 }
 
-export function RequestForm({ types, draft, submitAction, previewAction, users, resubmit = false }: Props) {
+export function RequestForm({ types, draft, submitAction, previewAction, users, resubmit = false, leave }: Props) {
   const router = useRouter();
   const { message } = App.useApp();
   const [form] = Form.useForm<Values>();
@@ -242,7 +246,10 @@ export function RequestForm({ types, draft, submitAction, previewAction, users, 
             >
               <Input.TextArea rows={4} maxLength={5000} showCount />
             </Form.Item>
-            {type && <DynamicFields fields={type.formSchema} />}
+            {type && <DynamicFields fields={type.formSchema} users={users} />}
+            {type && leave && [LEAVE_FORM_KEYS.kind, LEAVE_FORM_KEYS.dates].every((k) => type.formSchema.some((f) => f.key === k)) && (
+              <LeaveFormHint context={leave} formData={toFormDataPayload(type.formSchema, watchedForm)} />
+            )}
             <div className="grid gap-x-4 md:grid-cols-2">
               <Form.Item name="urgency" label="Độ khẩn">
                 <Select options={Object.entries(URGENCY_META).map(([value, m]) => ({ value, label: m.label }))} />

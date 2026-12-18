@@ -5,6 +5,7 @@ import { previewRoute, resubmitRequest, submitRequest } from "@/modules/approval
 import { getLatestReturn } from "@/modules/approvals/approvals.query";
 import { CancelRequestButton } from "@/modules/approvals/components/cancel-request-button";
 import { ReturnNotice } from "@/modules/approvals/components/return-notice";
+import { getLeaveFormContext } from "@/modules/leave/leave.query";
 import { type ActiveRequestType, listActiveRequestTypes } from "@/modules/request-types/request-types.query";
 import { DeleteDraftButton } from "@/modules/requests/components/delete-draft-button";
 import { RequestForm } from "@/modules/requests/components/request-form";
@@ -22,7 +23,11 @@ export default async function EditDraftPage({ params }: PageProps<"/workspace/re
   const { user } = await requireSession();
   const draft = await getDraftForEdit(requestId, user.id);
   if (!draft) notFound();
-  const [users, finance] = await Promise.all([listUserOptions({ excludeId: user.id }), hasFinanceSettings(draft.requestTypeId)]);
+  const [users, finance, leave] = await Promise.all([
+    listUserOptions({ excludeId: user.id }),
+    hasFinanceSettings(draft.requestTypeId),
+    getLeaveFormContext(user.id),
+  ]);
   const financeLink = finance && <FinanceLink requestId={draft.id} />;
 
   if (draft.status === "RETURNED" && draft.snapshot) {
@@ -53,7 +58,7 @@ export default async function EditDraftPage({ params }: PageProps<"/workspace/re
           }
         />
         {returned && <ReturnNotice info={returned} />}
-        <RequestForm types={[type]} draft={draft} users={users} submitAction={resubmitRequest} previewAction={previewRoute} resubmit />
+        <RequestForm types={[type]} draft={draft} users={users} submitAction={resubmitRequest} previewAction={previewRoute} resubmit leave={leave} />
       </>
     );
   }
@@ -68,7 +73,7 @@ export default async function EditDraftPage({ params }: PageProps<"/workspace/re
           </>
         }
       />
-      <RequestForm types={types} draft={draft} users={users} submitAction={submitRequest} previewAction={previewRoute} />
+      <RequestForm types={types} draft={draft} users={users} submitAction={submitRequest} previewAction={previewRoute} leave={leave} />
     </>
   );
 }

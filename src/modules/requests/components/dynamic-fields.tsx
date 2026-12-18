@@ -1,6 +1,6 @@
 "use client";
 
-import { DatePicker, Form, Input, InputNumber, Select } from "antd";
+import { DatePicker, Form, Input, InputNumber, Select, TimePicker } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
 
 import { buildFormValidator, type FormField } from "@/modules/request-types/request-types.validation";
@@ -8,8 +8,11 @@ import { buildFormValidator, type FormField } from "@/modules/request-types/requ
 import { MoneyInput } from "./money-input";
 
 const DATE_FORMAT = "YYYY-MM-DD";
+const TIME_FORMAT = "HH:mm";
 
-export function DynamicFields({ fields }: { fields: FormField[] }) {
+export type FieldUser = { id: string; name: string; employeeCode: string };
+
+export function DynamicFields({ fields, users = [] }: { fields: FormField[]; users?: FieldUser[] }) {
   if (fields.length === 0) return null;
 
   return (
@@ -32,14 +35,14 @@ export function DynamicFields({ fields }: { fields: FormField[] }) {
               : []
           }
         >
-          {renderControl(field)}
+          {renderControl(field, users)}
         </Form.Item>
       ))}
     </div>
   );
 }
 
-function renderControl(field: FormField) {
+function renderControl(field: FormField, users: FieldUser[]) {
   switch (field.type) {
     case "text":
       return <Input maxLength={500} />;
@@ -53,8 +56,20 @@ function renderControl(field: FormField) {
       return <DatePicker className="w-full" format="DD/MM/YYYY" />;
     case "dateRange":
       return <DatePicker.RangePicker className="w-full" format="DD/MM/YYYY" />;
+    case "time":
+      return <TimePicker className="w-full" format={TIME_FORMAT} minuteStep={15} needConfirm={false} />;
     case "select":
       return <Select allowClear options={(field.options ?? []).map((o) => ({ value: o, label: o }))} />;
+    case "user":
+      return (
+        <Select
+          allowClear
+          showSearch
+          optionFilterProp="label"
+          placeholder="Chọn người"
+          options={users.map((u) => ({ value: u.id, label: `${u.name} (${u.employeeCode})` }))}
+        />
+      );
   }
 }
 
@@ -64,6 +79,7 @@ export function toFormDataPayload(fields: FormField[], values: Record<string, un
     const value = values?.[field.key];
     if (value == null || value === "") continue;
     if (field.type === "date") payload[field.key] = (value as Dayjs).format(DATE_FORMAT);
+    else if (field.type === "time") payload[field.key] = (value as Dayjs).format(TIME_FORMAT);
     else if (field.type === "dateRange") {
       const [from, to] = value as [Dayjs, Dayjs];
       payload[field.key] = [from.format(DATE_FORMAT), to.format(DATE_FORMAT)];
@@ -79,6 +95,7 @@ export function fromFormDataPayload(fields: FormField[], data: Record<string, un
     if (value == null) continue;
     if (!buildFormValidator([field], { partial: true }).safeParse({ [field.key]: value }).success) continue;
     if (field.type === "date") values[field.key] = dayjs(value as string);
+    else if (field.type === "time") values[field.key] = dayjs(`2000-01-01T${value as string}`);
     else if (field.type === "dateRange") values[field.key] = (value as string[]).map((v) => dayjs(v));
     else values[field.key] = value;
   }
