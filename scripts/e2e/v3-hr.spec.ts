@@ -289,3 +289,75 @@ test("giao diện: số dư phép trên biểu mẫu, tổng quan và trang qu�
   await expect(admin.getByText("Ngày Quốc tế Lao động")).toBeVisible();
   await admin.context().close();
 });
+
+test("rút ngắn kỳ nghỉ đã duyệt: hoàn lại ngày phép bỏ, ủy quyền kết thúc sớm, chặn ngày không hợp lệ", async () => {
+  const employee = await apiAs("employee");
+  const deputy = await userId("deputy");
+  const usedBefore = await usedDays("employee", 2027);
+  const annual = await leave(employee, {
+    leaveKind: "Nghỉ phép năm",
+    leaveDates: ["2027-05-10", "2027-05-14"],
+    leaveEndHalf: "Buổi sáng",
+    handover: deputy,
+  });
+  expect(annual.error).toBeNull();
+  await approveAll(annual.requestId, "itLead");
+  const [approved] = await sql`select status from requests where id = ${annual.requestId}`;
+  expect(approved.status).toBe("APPROVED");
+  expect(await record(annual.requestId)).toMatchObject({ status: "APPROVED", days: 4.5 });
+  expect(await usedDays("employee", 2027)).toBe(usedBefore + 4.5);
+
+  const tooLate = await callAction(employee, "shortenApprovedLeave", { requestId: annual.requestId, endDate: "2027-05-14", reason: "Về sớm" });
+  expect(tooLate[1]?.message).toContain("trước ngày kết thúc hiện tại");
+  const beforeStart = await callAction(employee, "shortenApprovedLeave", { requestId: annual.requestId, endDate: "2027-05-07", reason: "Về sớm" });
+  expect(beforeStart[1]?.message).toContain("ngày bắt đầu");
+  const stranger = await callAction(await apiAs("deputy"), "shortenApprovedLeave", { requestId: annual.requestId, endDate: "2027-05-11", reason: "x" });
+  expect(stranger[1]?.code).toBe("NOT_FOUND");
+
+  const [result, error] = await callAction<{ days: number; restored: number }>(employee, "shortenApprovedLeave", {
+    requestId: annual.requestId,
+    endDate: "2027-05-11",
+    reason: "Xong việc gia đình sớm",
+  });
+  expect(error).toBeNull();
+  expect(result).toEqual({ days: 2, restored: 2.5 });
+  expect(await record(annual.requestId)).toMatchObject({ status: "APPROVED", days: 2 });
+  expect(await usedDays("employee", 2027)).toBe(usedBefore + 2);
+  const [row] = await sql`select end_date::text as end_date, ends_morning from leave_records where request_id = ${annual.requestId}`;
+  expect(row).toMatchObject({ end_date: "2027-05-11", ends_morning: false });
+  const [audit] = await sql`select count(*)::int as n from audit_logs where target_id = ${annual.requestId} and action = 'LEAVE_SHORTENED'`;
+  expect(audit.n).toBe(1);
+});
+
+test("thâm niên tính từ mốc riêng: quản trị nhập, cộng thêm ngày phép theo 5 năm", async ({ browser }) => {
+  const employeeId = await userId("employee");
+  const [person] = await sql`select hired_on::text as hired_on, seniority_from from "user" where id = ${employeeId}`;
+  const [balance] = await sql`select * from leave_balances where user_id = ${employeeId} and year = 2026`;
+  const admin = await apiAs("admin");
+  try {
+    const [, error] = await callAction(admin, "saveLeaveBalance", {
+      userId: employeeId,
+      year: 2026,
+      hiredOn: "2026-01-05",
+      seniorityFrom: "2010-01-01",
+      carriedDays: 0,
+      adjustment: 0,
+    });
+    expect(error).toBeNull();
+    const [saved] = await sql`select seniority_from::text as seniority_from from "user" where id = ${employeeId}`;
+    expect(saved.seniority_from).toBe("2010-01-01");
+    const page = await pageAs(browser, "admin");
+    await page.goto("/administrator/leave?year=2026");
+    const line = page.getByRole("row").filter({ hasText: USERS.employee.name });
+    await expect(line).toContainText("01/01/2010");
+    await expect(line.getByRole("cell").nth(3)).toHaveText("15");
+    await page.context().close();
+  } finally {
+    await sql`update "user" set hired_on = ${person.hired_on}, seniority_from = ${person.seniority_from} where id = ${employeeId}`;
+    if (balance) {
+      await sql`update leave_balances set ${sql(balance, "entitled_days", "carried_days", "adjustment", "note")} where user_id = ${employeeId} and year = 2026`;
+    } else {
+      await sql`delete from leave_balances where user_id = ${employeeId} and year = 2026`;
+    }
+  }
+});

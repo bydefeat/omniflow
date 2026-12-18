@@ -39,6 +39,18 @@ export const cancelBookingInput = z.object({
   scope: z.enum(["ONE", "FOLLOWING"]).default("ONE"),
 });
 
+const timeOfDay = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Giờ không hợp lệ");
+
+export const editSeriesInput = z
+  .object({
+    id: z.string().min(1),
+    resourceId: z.string().min(1, "Vui lòng chọn phòng họp"),
+    title: bookingFields.title,
+    startTime: timeOfDay,
+    endTime: timeOfDay,
+  })
+  .refine((v) => v.endTime > v.startTime, { message: "Giờ kết thúc phải sau giờ bắt đầu", path: ["endTime"] });
+
 export const rescheduleVehicleInput = z
   .object({
     id: z.string().min(1),
@@ -83,6 +95,9 @@ export const resourceInput = z
     plate: optionalText(20),
     location: optionalText(200),
     driverName: optionalText(100),
+    fuelNorm: z.number().min(0.1, "Định mức phải lớn hơn 0").max(99.9).nullish().transform((v) => v ?? null),
+    maintenanceDue: z.iso.date().nullish().transform((v) => v ?? null),
+    inspectionExpires: z.iso.date().nullish().transform((v) => v ?? null),
     active: z.boolean(),
   })
   .refine((v) => v.kind !== "VEHICLE" || Boolean(v.plate), { message: "Xe phải có biển số", path: ["plate"] });
@@ -91,4 +106,5 @@ export type BookingInput = z.infer<typeof bookingInput>;
 export type BookingSeriesInput = z.input<typeof bookingSeriesInput>;
 export type DispatchInput = z.input<typeof dispatchInput>;
 export type TripLogInput = z.input<typeof tripLogInput>;
+export type EditSeriesInput = z.input<typeof editSeriesInput>;
 export type ResourceInput = z.input<typeof resourceInput>;

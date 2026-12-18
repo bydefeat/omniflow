@@ -6,6 +6,7 @@ export const leaveBalanceInput = z.object({
   userId: z.string().min(1),
   year: z.number().int().min(2000).max(2100),
   hiredOn: z.iso.date().nullish().transform((v) => v ?? null),
+  seniorityFrom: z.iso.date().nullish().transform((v) => v ?? null),
   entitledDays: days(0).nullish().transform((v) => v ?? null),
   carriedDays: days(0),
   adjustment: days(-60),
@@ -28,6 +29,12 @@ export const holidayDateInput = z.object({ date: z.iso.date() });
 export const cancelLeaveInput = z.object({
   requestId: z.string().min(1),
   reason: z.string().trim().min(1, "Vui lòng nhập lý do hủy").max(500),
+});
+
+export const shortenLeaveInput = z.object({
+  requestId: z.string().min(1),
+  endDate: z.iso.date("Ngày không hợp lệ"),
+  reason: z.string().trim().min(1, "Vui lòng nhập lý do rút ngắn").max(500),
 });
 
 export const decideLeaveCancelInput = z

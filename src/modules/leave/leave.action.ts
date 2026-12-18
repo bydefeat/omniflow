@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, gt, lt } from "drizzle-orm";
 import { after } from "next/server";
 
 import { onClosed } from "@/modules/approvals/approvals.hooks";
@@ -18,12 +18,14 @@ import { db } from "@/shared/libs/db.lib";
 import { formatDate } from "@/shared/libs/format.lib";
 import { logger } from "@/shared/libs/logger.lib";
 import { flushMailOutbox, isMailConfigured } from "@/shared/libs/mail.lib";
-import { vnDateOf } from "@/shared/libs/work-calendar.lib";
+import { addDays, vnDateOf, vnMidnight } from "@/shared/libs/work-calendar.lib";
+import { delegations } from "@/modules/delegations/delegations.schema";
 
-import { leaveCancelConfirmers } from "./leave.query";
+import { LEAVE_FORM_KEYS } from "./leave.constant";
+import { leaveCancelConfirmers, loadHolidaySet } from "./leave.query";
 import { holidays, leaveBalances, leaveRecords } from "./leave.schema";
-import { leavePeriodText } from "./leave.service";
-import { cancelLeaveInput, decideLeaveCancelInput, holidayDateInput, holidayInput, leaveBalanceInput } from "./leave.validation";
+import { formatDays, leavePeriodText, shortenedLeave, shortenLeaveProblem } from "./leave.service";
+import { cancelLeaveInput, decideLeaveCancelInput, holidayDateInput, holidayInput, leaveBalanceInput, shortenLeaveInput } from "./leave.validation";
 
 const adminProcedure = roleProcedure(ROLES.ADMIN);
 
@@ -38,7 +40,7 @@ export const saveLeaveBalance = adminProcedure
     await db.transaction(async (tx) => {
       const [person] = await tx
         .update(user)
-        .set({ hiredOn: input.hiredOn })
+        .set({ hiredOn: input.hiredOn, seniorityFrom: input.seniorityFrom })
         .where(eq(user.id, input.userId))
         .returning({ name: user.name });
       if (!person) throw new ActionError("NOT_FOUND", "Không tìm thấy nhân viên");
@@ -57,7 +59,7 @@ export const saveLeaveBalance = adminProcedure
         targetType: "user",
         targetId: input.userId,
         summary: `${person.name} · năm ${input.year}${input.note ? `: ${input.note}` : ""}`,
-        changes: { ...values, hiredOn: input.hiredOn, year: input.year },
+        changes: { ...values, hiredOn: input.hiredOn, seniorityFrom: input.seniorityFrom, year: input.year },
       });
     });
   });
@@ -137,6 +139,76 @@ export const cancelApprovedLeave = authedProcedure
       });
     });
     flushMail();
+  });
+
+export const shortenApprovedLeave = authedProcedure
+  .createServerAction()
+  .input(shortenLeaveInput)
+  .handler(async ({ input, ctx }) => {
+    const result = await db.transaction(async (tx) => {
+      const [request] = await tx.select().from(requests).where(eq(requests.id, input.requestId)).for("update");
+      if (!request || request.requesterId !== ctx.user.id) throw new ActionError("NOT_FOUND", "Không tìm thấy đơn của bạn");
+      if (request.status === "COMPLETED") {
+        throw new ActionError("CONFLICT", "Đơn đã cấp giấy nghỉ phép nên không rút ngắn trực tiếp được; vui lòng xin hủy kỳ nghỉ rồi lập đơn mới, hoặc liên hệ bộ phận nhân sự");
+      }
+      if (request.status !== "APPROVED") throw new ActionError("CONFLICT", "Chỉ rút ngắn được đơn nghỉ đã được duyệt");
+      const [record] = await tx.select().from(leaveRecords).where(eq(leaveRecords.requestId, request.id)).for("update");
+      if (!record) throw new ActionError("PRECONDITION_FAILED", "Đơn này không phải đơn nghỉ");
+      if (record.cancelRequestedAt) throw new ActionError("CONFLICT", "Kỳ nghỉ đang chờ xác nhận hủy");
+      const problem = shortenLeaveProblem({ from: record.startDate, to: record.endDate, newEnd: input.endDate, today: vnDateOf(new Date()) });
+      if (problem) throw new ActionError("UNPROCESSABLE_CONTENT", problem);
+      const before = { from: record.startDate, to: record.endDate, startsAfternoon: record.startsAfternoon, endsMorning: record.endsMorning };
+      const next = shortenedLeave(before, input.endDate, await loadHolidaySet(tx));
+      if (next.days <= 0) throw new ActionError("UNPROCESSABLE_CONTENT", "Khoảng nghỉ sau khi rút ngắn không còn ngày làm việc nào; vui lòng hủy kỳ nghỉ");
+      const oldPeriod = leavePeriodText(before);
+      const newPeriod = leavePeriodText(next.period);
+      await tx
+        .update(leaveRecords)
+        .set({ endDate: input.endDate, endsMorning: false, days: next.days })
+        .where(eq(leaveRecords.requestId, request.id));
+      const formData: Record<string, unknown> = { ...request.formData, [LEAVE_FORM_KEYS.dates]: [record.startDate, input.endDate] };
+      delete formData[LEAVE_FORM_KEYS.endHalf];
+      await tx.update(requests).set({ formData }).where(eq(requests.id, request.id));
+      if (record.delegationId) {
+        const endsAt = vnMidnight(addDays(input.endDate, 1));
+        const [moved] = await tx
+          .update(delegations)
+          .set({ endsAt })
+          .where(and(eq(delegations.id, record.delegationId), eq(delegations.status, "ACTIVE"), gt(delegations.endsAt, endsAt), lt(delegations.startsAt, endsAt)))
+          .returning({ delegateId: delegations.delegateId });
+        if (moved) {
+          await notifyUsers(tx, [moved.delegateId], {
+            type: "REQUEST_CANCELLED",
+            title: `Ủy quyền duyệt thay ${ctx.user.name} được rút ngắn, kết thúc hết ngày ${formatDate(input.endDate)}`,
+            href: "/workspace/delegations",
+          });
+        }
+      }
+      const approvers = await tx
+        .select({ id: approvals.actedById })
+        .from(approvals)
+        .where(and(eq(approvals.requestId, request.id), eq(approvals.result, "APPROVED")));
+      const outbox: Outbox = [];
+      const recipients = [...new Set([...approvers.map((a) => a.id), ...(await followersOf(tx, request.id))])].filter(
+        (id): id is string => Boolean(id) && id !== ctx.user.id,
+      );
+      await notify(tx, outbox, recipients, {
+        type: "REQUEST_CANCELLED",
+        title: `${request.code}: ${ctx.user.name} rút ngắn kỳ nghỉ còn ${newPeriod} (${formatDays(next.days)} ngày, hoàn lại ${formatDays(next.restored)} ngày): ${input.reason}`,
+        href: `/workspace/approvals/${request.id}`,
+      });
+      await queueNotificationMails(tx, outbox);
+      await recordAudit(tx, ctx.user, {
+        action: "LEAVE_SHORTENED",
+        targetType: "request",
+        targetId: request.id,
+        summary: `${request.code} · rút ngắn kỳ nghỉ ${oldPeriod} còn ${newPeriod}: ${input.reason}`,
+        changes: { fromEnd: record.endDate, toEnd: input.endDate, days: next.days, restoredDays: record.annual ? next.restored : 0, reason: input.reason },
+      });
+      return { days: next.days, restored: record.annual ? next.restored : 0 };
+    });
+    flushMail();
+    return result;
   });
 
 async function lockCompletedLeave(tx: Parameters<Parameters<typeof db.transaction>[0]>[0], requestId: string) {

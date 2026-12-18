@@ -1,6 +1,6 @@
-import { APP_TIME_ZONE } from "@/shared/libs/format.lib";
+import { APP_TIME_ZONE, formatDate } from "@/shared/libs/format.lib";
 
-import { BOOKING_LIMITS, type ResourceKind } from "./bookings.constant";
+import { BOOKING_LIMITS, type ResourceKind, VEHICLE_ALERT_DAYS } from "./bookings.constant";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const VN_OFFSET = "+07:00";
@@ -120,4 +120,36 @@ export function monthBounds(month: string) {
 
 export function parseMonthParam(value: unknown, now = new Date()) {
   return typeof value === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(value) ? value : vnDate(now).slice(0, 7);
+}
+
+const TIME_OF_DAY = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
+export function retimeOccurrence(day: string, startTime: string, endTime: string): Occurrence | null {
+  if (!TIME_OF_DAY.test(startTime) || !TIME_OF_DAY.test(endTime) || endTime <= startTime) return null;
+  return { startsAt: new Date(`${day}T${startTime}:00${VN_OFFSET}`), endsAt: new Date(`${day}T${endTime}:00${VN_OFFSET}`) };
+}
+
+export function inspectionBlocks(inspectionExpires: string | null, tripEnd: Date) {
+  return inspectionExpires !== null && inspectionExpires < vnDate(tripEnd);
+}
+
+export type VehicleAlert = { level: "error" | "warning"; text: string };
+
+export function vehicleAlerts(resource: { inspectionExpires: string | null; maintenanceDue: string | null }, today: string): VehicleAlert[] {
+  const soon = addDays(today, VEHICLE_ALERT_DAYS);
+  const alerts: VehicleAlert[] = [];
+  const inspection = resource.inspectionExpires;
+  if (inspection && inspection < today) alerts.push({ level: "error", text: `Hết hạn đăng kiểm từ ${formatDate(inspection)}` });
+  else if (inspection && inspection <= soon) alerts.push({ level: "warning", text: `Đăng kiểm hết hạn ${formatDate(inspection)}` });
+  const maintenance = resource.maintenanceDue;
+  if (maintenance && maintenance < today) alerts.push({ level: "warning", text: `Quá hạn bảo dưỡng từ ${formatDate(maintenance)}` });
+  else if (maintenance && maintenance <= soon) alerts.push({ level: "warning", text: `Đến hạn bảo dưỡng ${formatDate(maintenance)}` });
+  return alerts;
+}
+
+export function fuelNormCheck(input: { km: number; fuelNorm: number | null; fuelCost: string; fuelPrice: number }) {
+  if (input.fuelNorm === null || input.km <= 0 || input.fuelPrice <= 0) return null;
+  const normLiters = (input.km * input.fuelNorm) / 100;
+  const normCost = Math.round(normLiters * input.fuelPrice);
+  return { normLiters, normCost, actualLiters: Number(input.fuelCost) / input.fuelPrice, over: Number(input.fuelCost) > normCost };
 }

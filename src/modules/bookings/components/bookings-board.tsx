@@ -19,6 +19,7 @@ import {
   Table,
   Tabs,
   Tag,
+  TimePicker,
   Typography,
 } from "antd";
 import type { Dayjs } from "dayjs";
@@ -30,7 +31,7 @@ import { useState } from "react";
 import { PageHeader } from "@/shared/components/ui/page-header";
 import { formatDate, formatDateTime } from "@/shared/libs/format.lib";
 
-import { cancelBooking, createBooking, createBookingSeries, rescheduleVehicleBooking, saveResource } from "../bookings.action";
+import { cancelBooking, createBooking, createBookingSeries, editBookingSeries, rescheduleVehicleBooking, saveResource } from "../bookings.action";
 import {
   BOOKING_LIMITS,
   BOOKING_STATUS_META,
@@ -40,7 +41,7 @@ import {
   WEEKDAY_LABELS,
 } from "../bookings.constant";
 import type { BookingRow, ResourceRow, TripRow, VehicleReportRow } from "../bookings.query";
-import { addDays, bookingDays, weekDays, weekdayIndex } from "../bookings.service";
+import { addDays, bookingDays, vehicleAlerts, weekDays, weekdayIndex } from "../bookings.service";
 import type { ResourceInput } from "../bookings.validation";
 import { BookingsGrid } from "./bookings-grid";
 import { dispatchPdfHref, TripLogModal, VehicleTrips } from "./vehicle-trips";
@@ -74,6 +75,13 @@ type BookingValues = {
 
 type RescheduleValues = { range: [Dayjs, Dayjs]; attendees: number; destination: string };
 
+type SeriesEditValues = { resourceId: string; title: string; time: [Dayjs, Dayjs] };
+
+type ResourceValues = Omit<ResourceInput, "maintenanceDue" | "inspectionExpires"> & {
+  maintenanceDue?: Dayjs | null;
+  inspectionExpires?: Dayjs | null;
+};
+
 const WEEKDAY = WEEKDAY_LABELS;
 const hhmm = (value: Date | string) => formatDateTime(value).slice(11);
 
@@ -104,7 +112,9 @@ export function BookingsBoard({ week, today, viewerId, manager, resources, booki
   const [logging, setLogging] = useState<BookingRow | null>(null);
   const [scope, setScope] = useState<"ONE" | "FOLLOWING">("ONE");
   const [form] = Form.useForm<BookingValues>();
-  const [resourceForm] = Form.useForm<ResourceInput>();
+  const [resourceForm] = Form.useForm<ResourceValues>();
+  const [seriesForm] = Form.useForm<SeriesEditValues>();
+  const [editingSeries, setEditingSeries] = useState<BookingRow | null>(null);
   const [bookingOpen, setBookingOpen] = useState(false);
   const [resourceOpen, setResourceOpen] = useState(false);
   const [detail, setDetail] = useState<BookingRow | null>(null);
@@ -218,6 +228,46 @@ export function BookingsBoard({ week, today, viewerId, manager, resources, booki
     setScope("ONE");
   }
 
+  function openSeriesEdit(row: BookingRow) {
+    seriesForm.setFieldsValue({ resourceId: row.resourceId, title: row.title, time: [dayjs(row.startsAt), dayjs(row.endsAt)] });
+    setEditingSeries(row);
+    closeDetail();
+  }
+
+  async function submitSeriesEdit(values: SeriesEditValues) {
+    if (!editingSeries) return;
+    setBusy(true);
+    const [result, error] = await editBookingSeries({
+      id: editingSeries.id,
+      resourceId: values.resourceId,
+      title: values.title,
+      startTime: values.time[0].format("HH:mm"),
+      endTime: values.time[1].format("HH:mm"),
+    });
+    setBusy(false);
+    if (error) return message.error(error.message);
+    if (result.status === "CONFLICTS") {
+      modal.warning({
+        title: `${result.conflicts.length}/${result.total} buổi trùng lịch đã có, chưa sửa buổi nào`,
+        width: 560,
+        content: (
+          <ul className="mt-2 max-h-64 list-disc overflow-y-auto pl-5" data-testid="series-edit-conflicts">
+            {result.conflicts.map((c) => (
+              <li key={c.startsAt}>
+                {formatDateTime(c.startsAt)}–{hhmm(c.endsAt)}: {c.title} ({c.userName})
+              </li>
+            ))}
+          </ul>
+        ),
+        okText: "Để tôi chọn lại",
+      });
+      return;
+    }
+    message.success(`Đã sửa ${result.updated} buổi`);
+    setEditingSeries(null);
+    router.refresh();
+  }
+
   function openReschedule(row: BookingRow) {
     rescheduleForm.setFieldsValue({
       range: [dayjs(row.startsAt), dayjs(row.endsAt)],
@@ -256,6 +306,9 @@ export function BookingsBoard({ week, today, viewerId, manager, resources, booki
             plate: resource.plate ?? undefined,
             location: resource.location ?? undefined,
             driverName: resource.driverName ?? undefined,
+            fuelNorm: resource.fuelNorm,
+            maintenanceDue: resource.maintenanceDue ? dayjs(resource.maintenanceDue) : null,
+            inspectionExpires: resource.inspectionExpires ? dayjs(resource.inspectionExpires) : null,
             active: resource.active,
           }
         : { kind: "ROOM", capacity: 10, active: true },
@@ -263,9 +316,14 @@ export function BookingsBoard({ week, today, viewerId, manager, resources, booki
     setResourceOpen(true);
   }
 
-  async function submitResource(values: ResourceInput) {
+  async function submitResource(values: ResourceValues) {
     setBusy(true);
-    const [, error] = await saveResource({ ...values, id: resourceForm.getFieldValue("id") });
+    const [, error] = await saveResource({
+      ...values,
+      id: resourceForm.getFieldValue("id"),
+      maintenanceDue: values.maintenanceDue?.format("YYYY-MM-DD") ?? null,
+      inspectionExpires: values.inspectionExpires?.format("YYYY-MM-DD") ?? null,
+    });
     setBusy(false);
     if (error) return message.error(error.message);
     message.success("Đã lưu");
@@ -281,8 +339,17 @@ export function BookingsBoard({ week, today, viewerId, manager, resources, booki
       <Typography.Text type="secondary" className="text-xs">
         {r.kind === "ROOM" ? `${r.capacity} chỗ${r.location ? ` · ${r.location}` : ""}` : `${r.plate} · ${r.capacity} chỗ`}
       </Typography.Text>
+      {r.kind === "VEHICLE" &&
+        vehicleAlerts(r, today).map((a) => (
+          <Tag key={a.text} color={a.level} className="!mt-1 !whitespace-normal" data-testid="vehicle-alert">
+            {a.text}
+          </Tag>
+        ))}
     </div>
   );
+
+  const canEditSeries = (row: BookingRow) =>
+    Boolean(row.seriesId) && row.status !== "CANCELLED" && new Date(row.startsAt) > new Date() && (row.userId === viewerId || manager);
 
   const canCancel = (row: BookingRow) =>
     row.status !== "CANCELLED" && new Date(row.endsAt) > new Date() && (row.userId === viewerId || manager);
@@ -556,10 +623,15 @@ export function BookingsBoard({ week, today, viewerId, manager, resources, booki
         open={Boolean(detail)}
         onCancel={closeDetail}
         footer={
-          detail && canCancel(detail) ? (
-            <Button danger loading={busy} disabled={reason.trim().length < 3} onClick={cancel}>
-              Hủy lịch này
-            </Button>
+          detail && (canCancel(detail) || canEditSeries(detail)) ? (
+            <Space>
+              {canEditSeries(detail) && <Button onClick={() => openSeriesEdit(detail)}>Sửa các buổi sau</Button>}
+              {canCancel(detail) && (
+                <Button danger loading={busy} disabled={reason.trim().length < 3} onClick={cancel}>
+                  Hủy lịch này
+                </Button>
+              )}
+            </Space>
           ) : null
         }
       >
@@ -628,7 +700,7 @@ export function BookingsBoard({ week, today, viewerId, manager, resources, booki
         cancelText="Đóng"
         confirmLoading={busy}
       >
-        <Form<ResourceInput> form={resourceForm} layout="vertical" requiredMark={false} onFinish={submitResource}>
+        <Form<ResourceValues> form={resourceForm} layout="vertical" requiredMark={false} onFinish={submitResource}>
           <Form.Item name="kind" label="Loại" rules={[{ required: true }]}>
             <Select options={(["ROOM", "VEHICLE"] as const).map((k) => ({ value: k, label: RESOURCE_KIND_META[k].label }))} />
           </Form.Item>
@@ -650,6 +722,17 @@ export function BookingsBoard({ week, today, viewerId, manager, resources, booki
               <Form.Item name="driverName" label="Lái xe">
                 <Input maxLength={100} />
               </Form.Item>
+              <Form.Item name="fuelNorm" label="Định mức nhiên liệu" extra="Dùng để so chi phí nhiên liệu thực tế trong báo cáo tháng">
+                <InputNumber min={0.1} max={99.9} step={0.5} precision={1} addonAfter="lít/100km" className="w-full" />
+              </Form.Item>
+              <div className="grid grid-cols-2 gap-3">
+                <Form.Item name="inspectionExpires" label="Hạn đăng kiểm" extra="Hết hạn thì không lập lệnh điều xe được">
+                  <DatePicker format="DD/MM/YYYY" className="w-full" />
+                </Form.Item>
+                <Form.Item name="maintenanceDue" label="Hạn bảo dưỡng">
+                  <DatePicker format="DD/MM/YYYY" className="w-full" />
+                </Form.Item>
+              </div>
             </>
           ) : (
             <Form.Item name="location" label="Vị trí">
@@ -692,6 +775,33 @@ export function BookingsBoard({ week, today, viewerId, manager, resources, booki
           </Form.Item>
         </Form>
         {rescheduling?.requestId && <Link href={`/workspace/requests/${rescheduling.requestId}`}>Mở đơn {rescheduling.requestCode}</Link>}
+      </Modal>
+
+      <Modal
+        title="Sửa buổi này và các buổi sau"
+        open={Boolean(editingSeries)}
+        onCancel={() => setEditingSeries(null)}
+        onOk={() => seriesForm.submit()}
+        okText="Lưu các buổi"
+        cancelText="Đóng"
+        confirmLoading={busy}
+        destroyOnHidden
+      >
+        <Typography.Paragraph type="secondary">
+          Áp dụng cho buổi {editingSeries ? formatDate(editingSeries.startsAt) : ""} và mọi buổi sau chưa hủy của lịch định kỳ. Nếu một buổi bất kỳ trùng lịch đã có
+          thì không buổi nào bị sửa.
+        </Typography.Paragraph>
+        <Form<SeriesEditValues> form={seriesForm} layout="vertical" requiredMark={false} onFinish={submitSeriesEdit}>
+          <Form.Item name="resourceId" label="Phòng họp" rules={[{ required: true, message: "Vui lòng chọn phòng" }]}>
+            <Select options={activeResources.filter((r) => r.kind === "ROOM").map((r) => ({ value: r.id, label: `${r.name} · ${r.capacity} chỗ` }))} />
+          </Form.Item>
+          <Form.Item name="title" label="Nội dung" rules={[{ required: true, min: 3, message: "Nhập nội dung tối thiểu 3 ký tự" }]}>
+            <Input maxLength={200} />
+          </Form.Item>
+          <Form.Item name="time" label="Giờ họp" rules={[{ required: true, message: "Chọn giờ bắt đầu và kết thúc" }]}>
+            <TimePicker.RangePicker format="HH:mm" minuteStep={15} className="w-full" />
+          </Form.Item>
+        </Form>
       </Modal>
 
       <TripLogModal booking={logging} onClose={() => setLogging(null)} />

@@ -35,3 +35,7 @@ export const REPEAT_FREQUENCIES = {
 export const WEEKDAY_LABELS = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"] as const;
 
 export const DISPATCH_PREFIX = "LĐX";
+
+export const VEHICLE_ALERT_DAYS = 30;
+
+export const DEFAULT_FUEL_PRICE = 21000;

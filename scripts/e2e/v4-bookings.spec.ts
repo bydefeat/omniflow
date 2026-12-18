@@ -244,3 +244,119 @@ test("B4: lưới giờ ngày/tuần đọc được trên điện thoại 390px
   await expect(page.getByRole("dialog").getByText("Buổi thuộc lịch họp định kỳ")).toBeVisible();
   await page.context().close();
 });
+
+test("B5: sửa giờ, phòng, nội dung cho buổi này và các buổi sau, trùng một buổi thì không sửa buổi nào", async () => {
+  const employee = await apiAs("employee");
+  const itLead = await apiAs("itLead");
+  const room = await resourceId("Phòng họp Trường Sa");
+  await sql`update bookings set status = 'CANCELLED', cancelled_at = now(), cancel_reason = 'Dọn E2E'
+            where status <> 'CANCELLED' and title like 'E2E sửa lặp%'`;
+  const offset = 100 + (Date.now() % 30);
+  const first = vnDay(offset);
+  const [created, createError] = await callAction<{ status: string; created: number; seriesId: string }>(employee, "createBookingSeries", {
+    resourceId: room,
+    title: "E2E sửa lặp giao ban",
+    attendees: 4,
+    ...at(first, 7, 1),
+    frequency: "WEEKLY",
+    weekdays: [weekdayOf(first)],
+    until: vnDay(offset + 14),
+  });
+  expect(createError).toBeNull();
+  expect(created!.created).toBe(3);
+  const rows = await sql`select id, starts_at from bookings where series_id = ${created!.seriesId} order by starts_at`;
+  const [blocker, blockError] = await callAction<{ id: string }>(itLead, "createBooking", {
+    resourceId: room,
+    title: "E2E sửa lặp chặn",
+    attendees: 2,
+    ...at(vnDay(offset + 14), 20, 1),
+  });
+  expect(blockError).toBeNull();
+
+  const [, foreign] = await callAction(itLead, "editBookingSeries", { id: rows[1].id, resourceId: room, title: "E2E sửa lặp X", startTime: "20:00", endTime: "21:00" });
+  expect(foreign?.code).toBe("FORBIDDEN");
+
+  type EditResult = { status: string; total: number; updated: number; conflicts: { startsAt: string; userName: string }[] };
+  const [clash] = await callAction<EditResult>(employee, "editBookingSeries", {
+    id: rows[1].id,
+    resourceId: room,
+    title: "E2E sửa lặp giao ban chiều",
+    startTime: "20:00",
+    endTime: "21:00",
+  });
+  expect(clash!.status).toBe("CONFLICTS");
+  expect(clash!.total).toBe(2);
+  expect(clash!.conflicts).toHaveLength(1);
+  expect(clash!.conflicts[0].userName).toBe(USERS.itLead.name);
+  const untouched = await sql`select title from bookings where series_id = ${created!.seriesId} and title <> 'E2E sửa lặp giao ban'`;
+  expect(untouched).toHaveLength(0);
+
+  const [done, doneError] = await callAction<EditResult>(employee, "editBookingSeries", {
+    id: rows[1].id,
+    resourceId: room,
+    title: "E2E sửa lặp giao ban chiều",
+    startTime: "18:00",
+    endTime: "19:30",
+  });
+  expect(doneError).toBeNull();
+  expect(done!.updated).toBe(2);
+  const after = await sql`select title, to_char(starts_at at time zone 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD HH24:MI') as s,
+                                 to_char(ends_at at time zone 'Asia/Ho_Chi_Minh', 'HH24:MI') as e
+                          from bookings where series_id = ${created!.seriesId} order by starts_at`;
+  expect(after[0]).toMatchObject({ title: "E2E sửa lặp giao ban", s: `${first} 07:00` });
+  expect(after[1]).toMatchObject({ title: "E2E sửa lặp giao ban chiều", s: `${vnDay(offset + 7)} 18:00`, e: "19:30" });
+  expect(after[2]).toMatchObject({ title: "E2E sửa lặp giao ban chiều", s: `${vnDay(offset + 14)} 18:00`, e: "19:30" });
+  await callAction(itLead, "cancelBooking", { id: blocker!.id, reason: "Dọn E2E" });
+  await callAction(employee, "cancelBooking", { id: rows[0].id, reason: "Dọn E2E", scope: "FOLLOWING" });
+});
+
+test("B6: định mức nhiên liệu, hạn đăng kiểm hết thì không điều xe được và bảng lịch cảnh báo", async ({ browser }) => {
+  const ford = await resourceId("Ford Transit");
+  const [vehicle] = await sql`select *, maintenance_due::text as md, inspection_expires::text as ie from booking_resources where id = ${ford}`;
+  const employee = await sql`select id from "user" where email = ${USERS.employee.email}`;
+  const day = vnDay(40 + (Date.now() % 9));
+  const slot = at(day, 5, 1);
+  const [booking] = await sql`insert into bookings (id, resource_id, user_id, title, starts_at, ends_at, attendees, destination, status)
+    values (gen_random_uuid()::text, ${ford}, ${employee[0].id}, 'E2E xe đăng kiểm', ${slot.startsAt}, ${slot.endsAt}, 2, 'Hà Nam', 'CONFIRMED')
+    returning id`;
+  try {
+    const save = (values: Record<string, unknown>) =>
+      callAction(office, "saveResource", {
+        id: ford,
+        kind: "VEHICLE",
+        name: vehicle.name,
+        capacity: vehicle.capacity,
+        plate: vehicle.plate,
+        driverName: vehicle.driver_name ?? undefined,
+        active: true,
+        ...values,
+      });
+    expect((await save({ fuelNorm: 12.5, maintenanceDue: vnDay(10), inspectionExpires: vnDay(-1) }))[1]).toBeNull();
+    const [saved] = await sql`select fuel_norm, maintenance_due::text, inspection_expires::text from booking_resources where id = ${ford}`;
+    expect(Number(saved.fuel_norm)).toBe(12.5);
+    expect(saved.inspection_expires).toBe(vnDay(-1));
+
+    const [, blocked] = await callAction(office, "dispatchVehicle", { bookingId: booking.id, resourceId: ford, driverName: "Nguyễn Văn Lái" });
+    expect(blocked?.code).toBe("CONFLICT");
+    expect(blocked?.message).toContain("đăng kiểm");
+
+    const page = await pageAs(browser, "employee");
+    await page.goto("/workspace/bookings");
+    await expect(page.getByTestId("vehicle-alert").filter({ hasText: "Hết hạn đăng kiểm" }).first()).toBeVisible();
+    await expect(page.getByTestId("vehicle-alert").filter({ hasText: "Đến hạn bảo dưỡng" }).first()).toBeVisible();
+    await page.context().close();
+
+    expect((await save({ fuelNorm: 12.5, inspectionExpires: vnDay(365) }))[1]).toBeNull();
+    const [dispatched, dispatchError] = await callAction<{ code: string }>(office, "dispatchVehicle", {
+      bookingId: booking.id,
+      resourceId: ford,
+      driverName: "Nguyễn Văn Lái",
+    });
+    expect(dispatchError).toBeNull();
+    expect(dispatched!.code).toContain("LĐX-");
+  } finally {
+    await sql`delete from bookings where id = ${booking.id}`;
+    await sql`update booking_resources set fuel_norm = ${vehicle.fuel_norm}, maintenance_due = ${vehicle.md},
+              inspection_expires = ${vehicle.ie} where id = ${ford}`;
+  }
+});

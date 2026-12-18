@@ -39,6 +39,7 @@ export const user = pgTable(
       onDelete: "set null",
     }),
     hiredOn: date({ mode: "string" }),
+    seniorityFrom: date({ mode: "string" }),
   },
   (t) => [index().on(t.departmentId), index().on(t.managerId)],
 );

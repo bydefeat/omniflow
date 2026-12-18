@@ -1,6 +1,6 @@
 "use server";
 
-import { and, asc, eq, gt, gte, isNull, like, lt, ne, sql } from "drizzle-orm";
+import { and, asc, eq, gt, gte, isNull, like, lt, ne, notInArray, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
 import { cancelRequest, submitRequest } from "@/modules/approvals/approvals.action";
@@ -11,18 +11,19 @@ import { user } from "@/modules/users/users.schema";
 import { ActionError, authedProcedure } from "@/shared/libs/action.lib";
 import { db } from "@/shared/libs/db.lib";
 import { PG_ERRORS, pgErrorCode } from "@/shared/libs/db-error.lib";
-import { formatDateTime } from "@/shared/libs/format.lib";
+import { formatDate, formatDateTime } from "@/shared/libs/format.lib";
 
 import { DISPATCH_PREFIX, RESOURCE_KIND_META, VEHICLE_REQUEST_TYPE } from "./bookings.constant";
 import { vehicleFormData } from "./bookings.hooks";
 import { isOfficeManager } from "./bookings.query";
 import { bookingResources, bookings, vehicleTrips } from "./bookings.schema";
-import { bookingWindowError, seriesOccurrences, tripLogError, vnDate } from "./bookings.service";
+import { bookingWindowError, inspectionBlocks, retimeOccurrence, seriesOccurrences, tripLogError, vnDate } from "./bookings.service";
 import {
   bookingInput,
   bookingSeriesInput,
   cancelBookingInput,
   dispatchInput,
+  editSeriesInput,
   rescheduleVehicleInput,
   resourceInput,
   tripLogInput,
@@ -227,6 +228,70 @@ export const createBookingSeries = authedProcedure
     return { status: "CREATED" as const, total: occurrences.length, conflicts, created: free.length, seriesId };
   });
 
+export const editBookingSeries = authedProcedure
+  .createServerAction()
+  .input(editSeriesInput)
+  .handler(async ({ input, ctx }) => {
+    const resource = await activeResource(input.resourceId);
+    if (resource.kind !== "ROOM") throw new ActionError("UNPROCESSABLE_CONTENT", "Lịch họp định kỳ chỉ chuyển sang phòng họp khác");
+    return db
+      .transaction(async (tx) => {
+        const [anchor] = await tx
+          .select()
+          .from(bookings)
+          .where(and(eq(bookings.id, input.id), ne(bookings.status, "CANCELLED")));
+        if (!anchor?.seriesId) throw new ActionError("NOT_FOUND", "Không tìm thấy buổi họp định kỳ còn hiệu lực");
+        if (anchor.userId !== ctx.user.id && !isOfficeManager(ctx.user.role)) throw new ActionError("FORBIDDEN", "Bạn chỉ sửa được lịch của mình");
+        const targets = await tx
+          .select()
+          .from(bookings)
+          .where(
+            and(
+              eq(bookings.seriesId, anchor.seriesId),
+              ne(bookings.status, "CANCELLED"),
+              gte(bookings.startsAt, anchor.startsAt),
+              gt(bookings.startsAt, new Date()),
+            ),
+          )
+          .orderBy(asc(bookings.startsAt))
+          .for("update");
+        if (targets.length === 0) throw new ActionError("CONFLICT", "Buổi này đã bắt đầu; chỉ sửa được các buổi chưa diễn ra");
+        assertCapacity(resource, Math.max(...targets.map((t) => t.attendees)));
+        const planned = targets.map((t) => ({ id: t.id, ...retimeOccurrence(vnDate(t.startsAt), input.startTime, input.endTime)! }));
+        for (const o of planned) {
+          const windowError = bookingWindowError({ kind: "ROOM", startsAt: o.startsAt, endsAt: o.endsAt });
+          if (windowError) throw new ActionError("UNPROCESSABLE_CONTENT", `Buổi ${formatDateTime(o.startsAt)}: ${windowError}`);
+        }
+        const ids = planned.map((o) => o.id);
+        const existing = await tx
+          .select({ startsAt: bookings.startsAt, endsAt: bookings.endsAt, title: bookings.title, userName: user.name })
+          .from(bookings)
+          .innerJoin(user, eq(user.id, bookings.userId))
+          .where(
+            and(
+              eq(bookings.resourceId, resource.id),
+              ne(bookings.status, "CANCELLED"),
+              notInArray(bookings.id, ids),
+              lt(bookings.startsAt, planned[planned.length - 1].endsAt),
+              gt(bookings.endsAt, planned[0].startsAt),
+            ),
+          );
+        const conflicts = planned.flatMap((o) => {
+          const hit = existing.find((e) => e.startsAt < o.endsAt && e.endsAt > o.startsAt);
+          return hit ? [{ startsAt: o.startsAt.toISOString(), endsAt: o.endsAt.toISOString(), title: hit.title, userName: hit.userName }] : [];
+        });
+        if (conflicts.length > 0) return { status: "CONFLICTS" as const, total: planned.length, conflicts, updated: 0 };
+        for (const o of planned) {
+          await tx
+            .update(bookings)
+            .set({ resourceId: resource.id, title: input.title, startsAt: o.startsAt, endsAt: o.endsAt })
+            .where(eq(bookings.id, o.id));
+        }
+        return { status: "UPDATED" as const, total: planned.length, conflicts, updated: planned.length };
+      })
+      .catch(conflict);
+  });
+
 export const rescheduleVehicleBooking = authedProcedure
   .createServerAction()
   .input(rescheduleVehicleInput)
@@ -284,16 +349,17 @@ export const dispatchVehicle = authedProcedure
     return db
       .transaction(async (tx) => {
         const [row] = await tx
-          .select({ booking: bookings, kind: bookingResources.kind })
+          .select({ booking: bookings, resource: bookingResources })
           .from(bookings)
           .innerJoin(bookingResources, eq(bookingResources.id, bookings.resourceId))
           .where(eq(bookings.id, input.bookingId))
           .for("update", { of: bookings });
-        if (!row || row.kind !== "VEHICLE" || row.booking.status !== "CONFIRMED") {
+        if (!row || row.resource.kind !== "VEHICLE" || row.booking.status !== "CONFIRMED") {
           throw new ActionError("CONFLICT", "Chỉ lập lệnh điều xe cho lịch xe đã được duyệt");
         }
         const [trip] = await tx.select().from(vehicleTrips).where(eq(vehicleTrips.bookingId, row.booking.id));
         if (trip?.loggedAt) throw new ActionError("CONFLICT", "Chuyến xe đã ghi nhật trình, không sửa lệnh điều xe được nữa");
+        let inspectionExpires = row.resource.inspectionExpires;
         if (input.resourceId !== row.booking.resourceId) {
           const [vehicle] = await tx
             .select()
@@ -301,7 +367,11 @@ export const dispatchVehicle = authedProcedure
             .where(and(eq(bookingResources.id, input.resourceId), eq(bookingResources.kind, "VEHICLE"), eq(bookingResources.active, true)));
           if (!vehicle) throw new ActionError("NOT_FOUND", "Xe không tồn tại hoặc đã ngừng sử dụng");
           assertCapacity(vehicle, row.booking.attendees);
+          inspectionExpires = vehicle.inspectionExpires;
           await tx.update(bookings).set({ resourceId: vehicle.id }).where(eq(bookings.id, row.booking.id));
+        }
+        if (inspectionBlocks(inspectionExpires, row.booking.endsAt)) {
+          throw new ActionError("CONFLICT", `Xe đã hết hạn đăng kiểm (${formatDate(inspectionExpires!)}), không được điều xe; hãy chọn xe khác hoặc cập nhật ngày đăng kiểm`);
         }
         const now = new Date();
         const values = {
@@ -382,7 +452,15 @@ export const saveResource = authedProcedure
   .handler(async ({ input, ctx }) => {
     if (!isOfficeManager(ctx.user.role)) throw new ActionError("FORBIDDEN", "Chỉ bộ phận hành chính được quản lý phòng họp và xe");
     const { id, ...values } = input;
-    const row = { ...values, plate: values.kind === "VEHICLE" ? values.plate : null, driverName: values.kind === "VEHICLE" ? values.driverName : null };
+    const vehicle = values.kind === "VEHICLE";
+    const row = {
+      ...values,
+      plate: vehicle ? values.plate : null,
+      driverName: vehicle ? values.driverName : null,
+      fuelNorm: vehicle ? values.fuelNorm : null,
+      maintenanceDue: vehicle ? values.maintenanceDue : null,
+      inspectionExpires: vehicle ? values.inspectionExpires : null,
+    };
     try {
       if (id) {
         const updated = await db.update(bookingResources).set(row).where(eq(bookingResources.id, id)).returning({ id: bookingResources.id });

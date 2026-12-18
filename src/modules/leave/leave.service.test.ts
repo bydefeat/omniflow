@@ -14,6 +14,8 @@ import {
   overtimeProblem,
   rangesOverlap,
   readLeave,
+  shortenedLeave,
+  shortenLeaveProblem,
 } from "./leave.service";
 
 describe("ngày phép năm", () => {
@@ -164,4 +166,36 @@ describe("làm thêm giờ", () => {
   it("trần 40 giờ/tháng", () => assert.match(overtimeProblem({ ...ok, month: 38 })!, /40 giờ/));
   it("trần 200 giờ/năm", () => assert.match(overtimeProblem({ ...ok, year: 198 })!, /200 giờ/));
   it("giờ không hợp lệ", () => assert.match(overtimeProblem({ ...ok, hours: NaN })!, /sau giờ bắt đầu/));
+});
+
+describe("thâm niên tính từ mốc riêng", () => {
+  it("cộng thời gian thử việc, học nghề trước ngày vào làm", () => {
+    assert.equal(annualEntitlement("2022-01-01", 2026), 12);
+    assert.equal(annualEntitlement("2022-01-01", 2026, [], "2021-06-01"), 13);
+  });
+  it("không ảnh hưởng tỷ lệ năm đầu theo ngày vào làm", () => {
+    assert.equal(annualEntitlement("2026-07-10", 2026, [], "2016-01-01"), 7);
+  });
+});
+
+describe("rút ngắn kỳ nghỉ", () => {
+  const none = new Set<string>();
+  const leave = { from: "2026-12-21", to: "2026-12-25", startsAfternoon: false, endsMorning: false };
+  it("hoàn lại ngày làm việc bị bỏ", () => {
+    const r = shortenedLeave(leave, "2026-12-23", none);
+    assert.equal(r.days, 3);
+    assert.equal(r.restored, 2);
+    assert.equal(r.period.to, "2026-12-23");
+  });
+  it("tính đúng nửa ngày", () => {
+    assert.equal(shortenedLeave({ ...leave, endsMorning: true }, "2026-12-23", none).restored, 1.5);
+    assert.equal(shortenedLeave({ ...leave, startsAfternoon: true }, "2026-12-21", none).days, 0.5);
+  });
+  it("kiểm tra ngày kết thúc mới", () => {
+    const base = { from: leave.from, to: leave.to, today: "2026-12-22" };
+    assert.equal(shortenLeaveProblem({ ...base, newEnd: "2026-12-23" }), null);
+    assert.match(shortenLeaveProblem({ ...base, newEnd: "2026-12-21" })!, /hôm nay/);
+    assert.match(shortenLeaveProblem({ ...base, newEnd: "2026-12-25" })!, /trước ngày kết thúc/);
+    assert.match(shortenLeaveProblem({ ...base, today: "2026-12-01", newEnd: "2026-12-20" })!, /ngày bắt đầu/);
+  });
 });

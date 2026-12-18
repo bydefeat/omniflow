@@ -94,14 +94,27 @@ export function excludedMonths(absences: Absence[], year: number) {
   return { total, inYear };
 }
 
-export function annualEntitlement(hiredOn: string | null, year: number, absences: Absence[] = []) {
+export function annualEntitlement(hiredOn: string | null, year: number, absences: Absence[] = [], seniorityFrom: string | null = null) {
   const excluded = excludedMonths(absences, year);
   const [hy, hm, hd] = hiredOn ? hiredOn.split("-").map(Number) : [0, 1, 1];
   if (hy > year) return 0;
-  const tenureMonths = hiredOn ? fullMonthsBetween(hiredOn, `${year}-12-31`) - excluded.total : 0;
+  const tenureStart = seniorityFrom ?? hiredOn;
+  const tenureMonths = tenureStart ? fullMonthsBetween(tenureStart, `${year}-12-31`) - excluded.total : 0;
   const yearly = BASE_ANNUAL_DAYS + Math.floor(Math.max(0, Math.floor(tenureMonths / 12)) / SENIORITY_STEP_YEARS);
   const months = hy < year ? 12 : 12 - hm + (hd <= 15 ? 1 : 0);
   return Math.round((yearly * Math.max(0, months - excluded.inYear)) / 12);
+}
+
+export function shortenLeaveProblem(input: { from: string; to: string; newEnd: string; today: string }) {
+  if (input.newEnd < input.from) return "Ngày kết thúc mới không được trước ngày bắt đầu nghỉ";
+  if (input.newEnd < input.today) return "Ngày kết thúc mới không được trước hôm nay";
+  if (input.newEnd >= input.to) return "Ngày kết thúc mới phải trước ngày kết thúc hiện tại";
+  return null;
+}
+
+export function shortenedLeave<T extends LeavePeriod>(leave: T, newEnd: string, holidays: HolidaySet) {
+  const next = { ...leave, to: newEnd, endsMorning: false };
+  return { period: next, days: leaveDays(next, holidays), restored: leaveDays(leave, holidays) - leaveDays(next, holidays) };
 }
 
 export type Balance = {

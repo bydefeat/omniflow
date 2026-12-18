@@ -5,12 +5,16 @@ import {
   addDays,
   bookingDays,
   bookingWindowError,
+  fuelNormCheck,
   gridBlock,
+  inspectionBlocks,
   monthBounds,
   parseMonthParam,
   parseWeekParam,
+  retimeOccurrence,
   seriesOccurrences,
   tripLogError,
+  vehicleAlerts,
   vnStartOfDay,
   weekDays,
   weekStart,
@@ -95,4 +99,36 @@ test("khoảng thời gian của tháng theo giờ Việt Nam", () => {
   assert.deepEqual(monthBounds("2026-12"), { from: new Date("2026-11-30T17:00:00Z"), to: new Date("2026-12-31T17:00:00Z") });
   assert.equal(parseMonthParam("2026-13", new Date("2026-12-31T18:00:00Z")), "2027-01");
   assert.equal(parseMonthParam("2026-02"), "2026-02");
+});
+
+test("sửa giờ các buổi sau giữ nguyên ngày, giờ theo múi Việt Nam", () => {
+  const o = retimeOccurrence("2027-01-04", "14:30", "16:00");
+  assert.equal(o?.startsAt.toISOString(), "2027-01-04T07:30:00.000Z");
+  assert.equal(o?.endsAt.toISOString(), "2027-01-04T09:00:00.000Z");
+  assert.equal(retimeOccurrence("2027-01-04", "16:00", "14:30"), null);
+  assert.equal(retimeOccurrence("2027-01-04", "25:00", "26:00"), null);
+});
+
+test("hạn đăng kiểm chặn điều xe, cảnh báo đăng kiểm và bảo dưỡng", () => {
+  const tripEnd = new Date("2027-01-10T10:00:00+07:00");
+  assert.equal(inspectionBlocks(null, tripEnd), false);
+  assert.equal(inspectionBlocks("2027-01-10", tripEnd), false);
+  assert.equal(inspectionBlocks("2027-01-09", tripEnd), true);
+  assert.deepEqual(vehicleAlerts({ inspectionExpires: null, maintenanceDue: null }, "2027-01-01"), []);
+  assert.deepEqual(
+    vehicleAlerts({ inspectionExpires: "2026-12-31", maintenanceDue: "2027-01-20" }, "2027-01-01").map((a) => a.level),
+    ["error", "warning"],
+  );
+  assert.equal(vehicleAlerts({ inspectionExpires: "2027-01-31", maintenanceDue: "2027-06-01" }, "2027-01-01")[0].level, "warning");
+  assert.equal(vehicleAlerts({ inspectionExpires: "2027-06-01", maintenanceDue: "2026-12-01" }, "2027-01-01")[0].text.startsWith("Quá hạn bảo dưỡng"), true);
+});
+
+test("so chi phí nhiên liệu với định mức", () => {
+  assert.equal(fuelNormCheck({ km: 100, fuelNorm: null, fuelCost: "500000", fuelPrice: 20000 }), null);
+  const within = fuelNormCheck({ km: 200, fuelNorm: 10, fuelCost: "400000", fuelPrice: 20000 });
+  assert.equal(within?.normCost, 400000);
+  assert.equal(within?.over, false);
+  const over = fuelNormCheck({ km: 200, fuelNorm: 10, fuelCost: "500000", fuelPrice: 20000 });
+  assert.equal(over?.over, true);
+  assert.equal(over?.actualLiters, 25);
 });

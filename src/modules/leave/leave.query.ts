@@ -52,9 +52,9 @@ export async function getLeaveBalance(
   userId: string,
   year: number,
   options: { excludeRequestId?: string } = {},
-): Promise<Balance & { hiredOn: string | null; autoEntitled: number }> {
+): Promise<Balance & { hiredOn: string | null; seniorityFrom: string | null; autoEntitled: number }> {
   const [[person], [row], [usage], absences] = await Promise.all([
-    ex.select({ hiredOn: user.hiredOn }).from(user).where(eq(user.id, userId)),
+    ex.select({ hiredOn: user.hiredOn, seniorityFrom: user.seniorityFrom }).from(user).where(eq(user.id, userId)),
     ex
       .select()
       .from(leaveBalances)
@@ -76,9 +76,11 @@ export async function getLeaveBalance(
     loadAbsences(ex, userId),
   ]);
   const hiredOn = person?.hiredOn ?? null;
-  const autoEntitled = annualEntitlement(hiredOn, year, absences);
+  const seniorityFrom = person?.seniorityFrom ?? null;
+  const autoEntitled = annualEntitlement(hiredOn, year, absences, seniorityFrom);
   return {
     hiredOn,
+    seniorityFrom,
     autoEntitled,
     ...computeBalance({
       year,
@@ -95,7 +97,7 @@ export type LeaveBalance = Awaited<ReturnType<typeof getLeaveBalance>>;
 
 export async function listLeaveBalances(year: number) {
   const people = await db
-    .select({ id: user.id, name: user.name, employeeCode: user.employeeCode, hiredOn: user.hiredOn })
+    .select({ id: user.id, name: user.name, employeeCode: user.employeeCode, hiredOn: user.hiredOn, seniorityFrom: user.seniorityFrom })
     .from(user)
     .where(sql`${user.banned} is not true`)
     .orderBy(asc(user.name));
@@ -119,6 +121,7 @@ export async function listLeaveBalances(year: number) {
       p.hiredOn,
       year,
       absences.filter((a) => a.userId === p.id),
+      p.seniorityFrom,
     );
     return {
       ...p,
