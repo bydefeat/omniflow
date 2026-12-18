@@ -4,6 +4,7 @@ import { and, eq, inArray, or, sql } from "drizzle-orm";
 
 import { departments } from "@/modules/departments/departments.schema";
 import { notifications } from "@/modules/notifications/notifications.schema";
+import { requests } from "@/modules/requests/requests.schema";
 import type { SignatureSlot } from "@/modules/signatures/signatures.contract";
 import { signPdfAsOrganization, signPdfAsPerson } from "@/modules/signatures/signatures.service";
 import { user } from "@/modules/users/users.schema";
@@ -415,6 +416,12 @@ export const issueOutgoing = authedProcedure
           if (pgErrorCode(error) === PG_ERRORS.UNIQUE) throw new ActionError("CONFLICT", "Số văn bản bị trùng, vui lòng thử lại");
           throw error;
         });
+      if (doc.requestId) {
+        await tx
+          .update(requests)
+          .set({ status: "COMPLETED" })
+          .where(and(eq(requests.id, doc.requestId), eq(requests.status, "APPROVED")));
+      }
 
       const targets = await tx.select().from(documentDistributions).where(eq(documentDistributions.documentId, doc.id));
       if (targets.length > 0) {

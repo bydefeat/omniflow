@@ -3,6 +3,8 @@ import { eq } from "drizzle-orm";
 import type { ApprovalStepConfig, AssigneeKind, FormField, Urgency } from "@/modules/request-types/request-types.validation";
 import { ensureFinanceGuards } from "@/modules/finance/finance.guards";
 import { seedFinance } from "@/modules/finance/finance.seed";
+import { seedDocuments } from "@/modules/documents/documents.seed";
+import { seedSignatures } from "@/modules/signatures/signatures.seed";
 import {
   approvalLimits,
   approvalStepAssignees,
@@ -343,6 +345,8 @@ async function seedDemo(boardId: string) {
   });
 
   await seedFinance({ ensureUser, password, adminEmail: process.env.DEFEAT_SEED_ADMIN_EMAIL ?? "" });
+  await seedDocuments({ password, demo: true });
+  await seedSignatures();
 
   console.info(`Tài khoản demo dùng mật khẩu: ${password}`);
 }
@@ -352,6 +356,7 @@ async function main() {
   await seedAdmin(boardId);
   await ensureFinanceGuards(db);
   if (process.argv.includes("--demo")) await seedDemo(boardId);
+  else await seedDocuments({ password: "", demo: false });
   console.info("Seed xong");
   process.exit(0);
 }

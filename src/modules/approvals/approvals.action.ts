@@ -143,7 +143,7 @@ async function buildRouteFor(tx: Tx, request: RequestRow, snapshot: Omit<Request
     requester,
     steps: snapshot.steps,
     formSchema: snapshot.formSchema,
-    allowOverBudget: snapshot.allowOverBudget,
+    allowOverBudget: snapshot.allowOverBudget || overBudget,
     facts,
   });
   if (route.problems.length > 0) throw new ActionError("PRECONDITION_FAILED", route.problems[0]);
@@ -220,8 +220,8 @@ export const submitRequest = authedProcedure
         .where(eq(requests.id, request.id));
       const revision = await saveRevision(tx, request.id, round, { signedById: signed ? ctx.user.id : null });
       if (signed) await onRequesterSigned(tx, request.id, revision.id);
+      await onSubmitted(tx, request.id, ctx.user.id);
       await createRound(tx, outbox, ctxOf({ ...request, code, round, snapshot }), route, new Map());
-      await onSubmitted(tx, request.id);
       await recordAudit(tx, ctx.user, {
         action: round > 1 ? "REQUEST_RESUBMITTED" : "REQUEST_SUBMITTED",
         targetType: "request",
@@ -439,7 +439,7 @@ export const returnRequest = authedProcedure
 
       await closeOpenWork(tx, request.id, request.round);
       await tx.update(requests).set({ status: "RETURNED" }).where(eq(requests.id, request.id));
-      await onClosed(tx, request.id, "RETURNED");
+      await onClosed(tx, request.id, "RETURNED", ctx.user.id);
       await notifyProgress(
         tx,
         outbox,
@@ -484,9 +484,11 @@ export const resubmitRequest = authedProcedure
       const approvedBefore = new Map(
         live.filter((i) => i.status === "APPROVED").map((i) => [i.stepOrder, i.carriedFromId ?? i.id] as const),
       );
-      const resumeAt = returned && returned.config.resumeFrom === "RETURNING_STEP" ? returned.stepOrder : null;
+      const { requiresFullReview } = await onResubmitted(tx, request.id, ctx.user.id);
+      const resumeAt =
+        !requiresFullReview && returned && returned.config.resumeFrom === "RETURNING_STEP" ? returned.stepOrder : null;
       const carry = new Map(
-        planResume(route, new Set(approvedBefore.keys()), resumeAt)
+        planResume(route, new Set(requiresFullReview ? [] : approvedBefore.keys()), resumeAt)
           .filter((d) => d.carry)
           .map((d) => [d.stepOrder, approvedBefore.get(d.stepOrder)!] as const),
       );
@@ -503,13 +505,12 @@ export const resubmitRequest = authedProcedure
       });
       if (signed) await onRequesterSigned(tx, request.id, revision.id);
       await createRound(tx, outbox, ctxOf(request, { round, snapshot: nextSnapshot }), route, carry);
-      await onResubmitted(tx, request.id);
       await recordAudit(tx, ctx.user, {
         action: "REQUEST_RESUBMITTED",
         targetType: "request",
         targetId: request.id,
         summary: `${request.code} · vòng ${round}${carry.size ? `, giữ ${carry.size} bước đã duyệt` : ""}`,
-        changes: { round, sha256: revision.sha256, carried: [...carry.keys()] },
+        changes: { round, sha256: revision.sha256, carried: [...carry.keys()], requiresFullReview },
       });
       return { id: request.id };
     });
@@ -532,7 +533,7 @@ export const withdrawRequest = authedProcedure
       }
       const assignees = await closeOpenWork(tx, request.id, request.round);
       await tx.update(requests).set({ status: "DRAFT", snapshot: null }).where(eq(requests.id, request.id));
-      await onClosed(tx, request.id, "WITHDRAWN");
+      await onClosed(tx, request.id, "WITHDRAWN", ctx.user.id);
       await notify(tx, outbox, await withDelegates(tx, assignees, request.requesterId), {
         type: "REQUEST_PROGRESS",
         title: `${request.code} đã được người đề xuất rút về để sửa: ${request.title}`,
@@ -575,7 +576,7 @@ export const cancelRequest = authedProcedure
         .update(requests)
         .set({ status: "CANCELLED", completedAt: new Date(), cancelReason: input.reason })
         .where(eq(requests.id, request.id));
-      await onClosed(tx, request.id, "CANCELLED");
+      await onClosed(tx, request.id, "CANCELLED", ctx.user.id);
       const title = `${request.code} đã bị người đề xuất hủy: ${input.reason}`;
       await notify(
         tx,

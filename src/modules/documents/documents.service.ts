@@ -10,7 +10,7 @@ import { attachments, requestItems, requests } from "@/modules/requests/requests
 import { user } from "@/modules/users/users.schema";
 import type { db } from "@/shared/libs/db.lib";
 import { formatDate, formatDateTime } from "@/shared/libs/format.lib";
-import { lineAmount, parseVnd, readVnd, sumVnd, type Vnd } from "@/shared/libs/money.lib";
+import { parseVnd, readVnd, sumVnd, type Vnd } from "@/shared/libs/money.lib";
 import { formatPlaceDate } from "@/shared/libs/pdf.lib";
 import { parseRoles } from "@/shared/libs/role.lib";
 
@@ -406,21 +406,16 @@ export async function createDocumentFromRequest(tx: Tx, requestId: string, optio
     options.kind ??
     inferKindForRequest({ formData: request.formData, hasItems: itemRows.length > 0, hasAmount: request.totalAmount != null });
 
-  const items: DocumentItem[] = itemRows.map((item) => {
-    const loose = item as typeof item & { vatRate?: string | null; vatAmount?: string | number | bigint | null };
-    const unitPrice = numericToVnd(item.unitPrice);
-    const amount = item.amount != null ? numericToVnd(item.amount) : lineAmount(item.quantity, unitPrice);
-    return {
-      name: item.name,
-      unit: item.unit,
-      quantity: item.quantity,
-      unitPrice: unitPrice.toString(),
-      amount: amount.toString(),
-      vatRate: loose.vatRate ?? null,
-      vatAmount: loose.vatAmount != null ? numericToVnd(loose.vatAmount).toString() : null,
-    };
-  });
-  const subtotal = items.length > 0 ? sumVnd(items.map((i) => BigInt(i.amount))) : numericToVnd(request.totalAmount);
+  const items: DocumentItem[] = itemRows.map((item) => ({
+    name: item.name,
+    unit: item.unit,
+    quantity: item.approvedQuantity ?? item.quantity,
+    unitPrice: numericToVnd(item.approvedUnitPrice ?? item.unitPrice).toString(),
+    amount: numericToVnd(item.approvedAmount ?? item.amount).toString(),
+    vatRate: item.vatRate,
+    vatAmount: numericToVnd(item.approvedTaxAmount ?? item.taxAmount).toString(),
+  }));
+  const subtotal = items.length > 0 ? sumVnd(items.map((i) => BigInt(i.amount))) : numericToVnd(request.approvedAmount ?? request.totalAmount);
   const vatTotal = sumVnd(items.map((i) => (i.vatAmount ? BigInt(i.vatAmount) : 0n)));
   const total = subtotal + vatTotal;
 

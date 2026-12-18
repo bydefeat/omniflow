@@ -49,7 +49,7 @@ export async function seedDocuments(options: { password: string; demo: boolean }
       name: "Nguyễn Thị Vân",
       data: {
         role: [ROLES.EMPLOYEE, CLERK_ROLE],
-        employeeCode: "NV0010",
+        employeeCode: "NV0030",
         departmentId: board.id,
         managerId: ceo?.id ?? null,
       },
