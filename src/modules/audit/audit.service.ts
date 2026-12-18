@@ -13,7 +13,20 @@ export async function recordAudit(
   actor: AuditActor,
   entry: {
     action: AuditAction;
-    targetType: "user" | "department" | "request_type" | "approval" | "delegation";
+    targetType:
+      | "user"
+      | "department"
+      | "request_type"
+      | "approval"
+      | "delegation"
+      | "request"
+      | "budget"
+      | "invoice"
+      | "payment_voucher"
+      | "finance_setting"
+      | "expense_category"
+      | "authorization"
+      | "bank_account";
     targetId?: string | null;
     summary: string;
     changes?: Record<string, unknown>;
@@ -27,7 +40,7 @@ export async function recordAudit(
     targetId: entry.targetId ?? null,
     summary: entry.summary.slice(0, 500),
     changes: entry.changes,
-    ipAddress: await clientIp(),
+    ipAddress: await clientIp().catch(() => null),
   });
 }
 

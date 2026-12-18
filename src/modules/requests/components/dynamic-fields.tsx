@@ -5,6 +5,8 @@ import dayjs, { type Dayjs } from "dayjs";
 
 import { buildFormValidator, type FormField } from "@/modules/request-types/request-types.validation";
 
+import { MoneyInput } from "./money-input";
+
 const DATE_FORMAT = "YYYY-MM-DD";
 
 export function DynamicFields({ fields }: { fields: FormField[] }) {
@@ -45,6 +47,8 @@ function renderControl(field: FormField) {
       return <Input.TextArea rows={3} maxLength={5000} />;
     case "number":
       return <InputNumber className="!w-full" />;
+    case "money":
+      return <MoneyInput />;
     case "date":
       return <DatePicker className="w-full" format="DD/MM/YYYY" />;
     case "dateRange":

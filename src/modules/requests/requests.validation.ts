@@ -1,31 +1,36 @@
 import { z } from "zod";
 
-export const MAX_QUANTITY = 99_999_999.99;
-export const MAX_AMOUNT = 9_999_999_999_999;
+import { computeLine, isPositiveQuantity, VAT_RATES, type VatRate } from "@/shared/libs/money.lib";
 
-const hasAtMostTwoDecimals = (value: number) => Math.abs(value * 100 - Math.round(value * 100)) < 1e-6;
+export const MAX_LINE_TOTAL = 10n ** 15n - 1n;
 
-export const toCents = (value: number) => Math.round(value * 100);
+const QUANTITY_TEXT = /^\d{1,8}(\.\d{1,2})?$/;
+const VND_TEXT = /^\d{1,15}$/;
 
-export const lineAmountCents = (quantity: number, unitPrice: number) =>
-  Number((BigInt(toCents(quantity)) * BigInt(toCents(unitPrice)) + BigInt(50)) / BigInt(100));
+const safeLineTotal = (item: { quantity: string; unitPrice: string; vatRate: VatRate }) => {
+  try {
+    return computeLine(item).totalAmount;
+  } catch {
+    return null;
+  }
+};
 
 export const lineItemInput = z
   .object({
     name: z.string().trim().min(1, "Nhập tên hạng mục").max(200),
     unit: z.string().trim().min(1, "Nhập đơn vị tính").max(20),
     quantity: z
-      .number("Nhập số lượng")
-      .positive("Số lượng phải lớn hơn 0")
-      .max(MAX_QUANTITY, "Số lượng quá lớn")
-      .refine(hasAtMostTwoDecimals, "Số lượng có tối đa 2 chữ số thập phân"),
-    unitPrice: z
-      .number("Nhập đơn giá")
-      .min(0, "Đơn giá không âm")
-      .max(MAX_AMOUNT, "Đơn giá quá lớn")
-      .refine(hasAtMostTwoDecimals, "Đơn giá có tối đa 2 chữ số thập phân"),
+      .string("Nhập số lượng")
+      .trim()
+      .regex(QUANTITY_TEXT, "Số lượng tối đa 8 chữ số và 2 chữ số thập phân")
+      .refine(isPositiveQuantity, "Số lượng phải lớn hơn 0"),
+    unitPrice: z.string("Nhập đơn giá").trim().regex(VND_TEXT, "Đơn giá là số nguyên đồng, không âm"),
+    vatRate: z.enum(VAT_RATES, "Chọn thuế suất"),
   })
-  .refine((item) => lineAmountCents(item.quantity, item.unitPrice) <= MAX_AMOUNT * 100, {
+  .refine((item) => {
+    const total = safeLineTotal(item);
+    return total !== null && total <= MAX_LINE_TOTAL;
+  }, {
     message: "Thành tiền vượt quá giới hạn cho phép",
     path: ["unitPrice"],
   });
@@ -38,7 +43,7 @@ const draftFields = {
     .array(lineItemInput)
     .max(100, "Tối đa 100 hạng mục")
     .refine(
-      (items) => items.reduce((sum, i) => sum + lineAmountCents(i.quantity, i.unitPrice), 0) <= MAX_AMOUNT * 100,
+      (items) => items.reduce((sum, i) => sum + (safeLineTotal(i) ?? MAX_LINE_TOTAL + 1n), 0n) <= MAX_LINE_TOTAL,
       "Tổng tiền vượt quá giới hạn cho phép",
     )
     .default([]),
