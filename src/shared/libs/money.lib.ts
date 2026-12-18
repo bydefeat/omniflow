@@ -28,7 +28,7 @@ function parseHundredths(quantity: string | number) {
   return BigInt(match[1]) * 100n + BigInt((match[2] ?? "").padEnd(2, "0"));
 }
 
-function divideHalfUp(numerator: bigint, denominator: bigint) {
+function divideHalfUp(numerator: bigint, denominator: bigint): bigint {
   if (numerator < 0n) return -divideHalfUp(-numerator, denominator);
   return (numerator * 2n + denominator) / (denominator * 2n);
 }
