@@ -35,12 +35,13 @@ test("admin giao lại lượt duyệt bị treo khi người giữ vai trò duy
     });
     expect(ownError?.code).toBe("UNPROCESSABLE_CONTENT");
 
+    const card = adminPage.locator(".ant-card").filter({ hasText: `· ${USERS.accountant.name}` });
     await expect(async () => {
-      await adminPage.getByRole("combobox").last().click();
+      await card.getByRole("combobox").click();
       await expect(adminPage.getByTitle(`${USERS.itLead.name} (NV0003)`)).toBeVisible({ timeout: 2_000 });
     }).toPass({ timeout: 20_000 });
     await adminPage.getByTitle(`${USERS.itLead.name} (NV0003)`).click();
-    await adminPage.getByRole("button", { name: "Giao lại" }).click();
+    await card.getByRole("button", { name: "Giao lại" }).click();
     await expect(adminPage.getByText("Đã giao lại người duyệt")).toBeVisible();
     await expect(adminPage.getByText(/Giao lại bởi Quản trị viên/)).toBeVisible();
     await adminPage.context().close();

@@ -107,7 +107,7 @@ test("xóa tệp trùng lúc gửi đơn không làm mất tệp của đơn đ�
   }
 });
 
-test("sửa bước duyệt trùng lúc gửi đơn bị chặn thay vì đổi quy trình của đơn", async () => {
+test("sửa bước duyệt trùng lúc gửi đơn không làm lệch lộ trình của đơn", async () => {
   const admin = await apiAs("admin");
   const code = `E2E_${Date.now()}`;
   const [created, createError] = await callAction<{ id: string }>(admin, "createRequestType", {
@@ -133,9 +133,9 @@ test("sửa bước duyệt trùng lúc gửi đơn bị chặn thay vì đổi 
       () => callAction(admin, "saveApprovalSteps", { requestTypeId: typeId, steps: [{ name: "CEO", mode: "ANY", assignees: [{ kind: "ROLE", role: "ceo" }] }] }),
       "type",
     );
-    expect(error?.code).toBe("PRECONDITION_FAILED");
+    expect(error).toBeNull();
     const steps = await sql`select name from approval_steps where request_type_id = ${typeId}`;
-    expect(steps.map((s) => s.name)).toEqual(["Quản lý"]);
+    expect(steps.map((s) => s.name)).toEqual(["CEO"]);
   } finally {
     await sql`update requests set status = 'CANCELLED', completed_at = now() where request_type_id = ${typeId} and status = 'IN_REVIEW'`;
     await callAction(admin, "setRequestTypeActive", { id: typeId, isActive: false });

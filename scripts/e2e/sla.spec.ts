@@ -6,7 +6,7 @@ import { expect, test } from "@playwright/test";
 import { apiAs, callAction, createSubmittedExpense, sql, USERS, waitingApprovalId } from "./helpers";
 
 const root = path.resolve(__dirname, "../..");
-const remind = () => execFileSync("npm", ["run", "--silent", "sla:remind"], { cwd: root, env: process.env, encoding: "utf8" });
+const remind = () => execFileSync("npm", ["run", "--silent", "sla:remind"], { cwd: root, env: process.env, encoding: "utf8", shell: true });
 
 test("lượt duyệt quá hạn SLA được nhắc đúng một lần, giao lại thì nhắc người mới", async () => {
   const employee = await apiAs("employee");

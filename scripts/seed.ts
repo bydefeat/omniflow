@@ -263,13 +263,7 @@ async function seedDemo(boardId: string) {
     ],
     steps: [
       { name: "Quản lý trực tiếp duyệt", assignees: [{ kind: "MANAGER" }] },
-      {
-        name: "Kế toán kiểm tra chứng từ",
-        mode: "ANY",
-        assignees: [{ kind: "ROLE", role: "accountant" }],
-        requiresSignature: true,
-        signerTitle: "Kế toán",
-      },
+      { name: "Kế toán kiểm tra chứng từ", mode: "ANY", assignees: [{ kind: "ROLE", role: "accountant" }] },
       { name: "Giám đốc tài chính duyệt", mode: "ANY", assignees: [{ kind: "ROLE", role: "cfo" }] },
     ],
   });

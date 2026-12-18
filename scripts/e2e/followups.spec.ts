@@ -166,7 +166,7 @@ test("danh sách lọc và phân trang ở server theo tham số trên URL", asy
     await page.context().close();
 
     const admin = await pageAs(browser, "admin");
-    await admin.goto("/administrator/users?q=ketoan");
+    await admin.goto("/administrator/users?q=ketoan%40omniflow");
     await expect(admin.getByText("1 tài khoản")).toBeVisible();
     await expect(admin.getByText(USERS.accountant.name)).toBeVisible();
     await admin.goto(`/administrator/requests?q=${encodeURIComponent(marker)}`);

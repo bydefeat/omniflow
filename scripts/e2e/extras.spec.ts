@@ -66,7 +66,7 @@ test("admin xuất CSV danh sách đơn theo bộ lọc; nhân viên bị chặn
     expect(lines[0]).toBe("Mã đơn,Tiêu đề,Loại đơn,Mã NV,Người đề xuất,Phòng ban,Trạng thái,Tổng tiền,Ngày gửi,Hoàn tất");
     expect(lines).toHaveLength(2);
     expect(lines[1]).toContain(`"${title.replaceAll('"', '""')}"`);
-    expect(lines[1]).toContain("Chờ duyệt");
+    expect(lines[1]).toContain("Đang duyệt");
 
     expect((await employee.get("/api/exports/requests")).status()).toBe(403);
 

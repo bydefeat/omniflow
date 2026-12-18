@@ -43,19 +43,16 @@ test("danh sách chờ duyệt, lịch sử duyệt và thông báo lọc, phân
 });
 
 test("lọc 'được ủy quyền duyệt thay' chỉ hiện lượt của người ủy quyền", async ({ browser }) => {
-  const [[lead], [accountant]] = await Promise.all([
-    sql`select id from "user" where email = ${USERS.itLead.email}`,
-    sql`select id from "user" where email = ${USERS.accountant.email}`,
-  ]);
-  const [delegation] = await sql`
-    insert into delegations (id, delegator_id, delegate_id, starts_at, ends_at, reason)
-    values (${crypto.randomUUID()}, ${lead.id}, ${accountant.id}, now() - interval '1 hour', now() + interval '1 day', 'E2E lọc ủy quyền')
-    returning id`;
+  const [lead] = await sql`select id from "user" where email = ${USERS.itLead.email}`;
+  const [active] = await sql`
+    select id from delegations
+    where delegator_id = ${lead.id} and status = 'ACTIVE' and starts_at <= now() and ends_at > now()`;
+  expect(active, "seed tạo ủy quyền trưởng phòng IT → phó phòng").toBeTruthy();
   const employee = await apiAs("employee");
   const title = `Lọc ủy quyền ${Date.now()}`;
   const requestId = await createSubmittedExpense(employee, title);
   try {
-    const page = await pageAs(browser, "accountant");
+    const page = await pageAs(browser, "deputy");
     const query = `q=${encodeURIComponent(title)}`;
     await page.goto(`/workspace/approvals?${query}&scope=delegated`);
     await expect(page.getByRole("link", { name: title }).filter({ visible: true })).toHaveCount(1);
@@ -65,6 +62,5 @@ test("lọc 'được ủy quyền duyệt thay' chỉ hiện lượt của ngư
     await page.context().close();
   } finally {
     await callAction(employee, "cancelRequest", { requestId, reason: "Dọn dữ liệu kiểm thử" });
-    await sql`delete from delegations where id = ${delegation.id}`;
   }
 });
