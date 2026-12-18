@@ -99,7 +99,6 @@ export function LineItemsTable({ value = [], onChange }: Props) {
           className="!w-full"
           min="0.01"
           max="99999999.99"
-          precision={2}
           step="1"
           decimalSeparator=","
           value={row.original.quantity}

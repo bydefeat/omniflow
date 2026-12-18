@@ -78,7 +78,7 @@ export const ORGANIZATION = {
   name: "CÔNG TY CỔ PHẦN OMNIFLOW",
   shortName: "OmniFlow",
   taxCode: "0312345673",
-  address: "Số 1 Đường Demo, Phường Bến Nghé, TP. Hồ Chí Minh",
+  address: "Số 1 Đại Cồ Việt, phường Bạch Mai, Hà Nội",
 } as const;
 
 export type VatRateRule = { rate: "0" | "5" | "8" | "10" | "KCT"; validFrom: string | null; validTo: string | null };

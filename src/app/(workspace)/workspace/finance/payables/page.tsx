@@ -9,8 +9,8 @@ import { requireFinance } from "../finance-guard";
 export const metadata: Metadata = { title: "Hàng chờ chi" };
 
 export default async function PayablesPage() {
-  await requireFinance();
-  const rows = await listPayables();
+  const { user } = await requireFinance();
+  const rows = await listPayables(user.id);
   return (
     <>
       <PageHeader title="Hàng chờ chi" subtitle="Đơn đã duyệt, còn phải chi" />

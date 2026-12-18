@@ -83,9 +83,8 @@ export function VoucherDetail({ data, access, viewerId }: { data: VoucherDetailD
     router.refresh();
   }
 
-  const cfo = access.roles.includes("cfo");
-  const canSignChief = v.status === "DRAFT" && !v.chiefSignedById && !involved && (access.isChief || cfo);
-  const canSignDirector = v.status === "DRAFT" && !v.directorSignedById && !involved && (access.isCeo || cfo);
+  const canSignChief = v.status === "DRAFT" && !v.chiefSignedById && !involved && access.signsChief;
+  const canSignDirector = v.status === "DRAFT" && !v.directorSignedById && !involved && access.signsDirector;
   const canConfirm =
     v.status === "APPROVED" && !involved && (v.method === "CASH" ? access.isCashier : access.isCashier || access.roles.includes("accountant"));
   const canReverse = v.kind === "PAYMENT" && v.status === "CONFIRMED" && access.canPrepare && !data.reversal && viewerId !== v.requesterId;

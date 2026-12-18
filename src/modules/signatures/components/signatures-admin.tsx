@@ -301,7 +301,7 @@ export function SignaturesAdmin({ certificates, legalRepresentative, sealDataUrl
   );
 
   const profilesTab = (
-    <div className="grid gap-6 lg:grid-cols-3">
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
       <Card title="Khai báo chức danh ký" className="lg:col-span-1">
         <Form
           form={profileForm}

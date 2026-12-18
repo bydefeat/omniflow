@@ -46,8 +46,8 @@ export default async function ApprovalDetailPage({ params }: PageProps<"/workspa
           </>
         }
       />
-      <div className="grid gap-6 lg:grid-cols-3">
-        <div className="space-y-6 lg:col-span-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        <div className="min-w-0 space-y-6 lg:col-span-2">
           <RequestDetail request={request} />
           {actionable && (
             <div data-print-hidden>
@@ -55,7 +55,7 @@ export default async function ApprovalDetailPage({ params }: PageProps<"/workspa
             </div>
           )}
         </div>
-        <div className="space-y-6">
+        <div className="min-w-0 space-y-6">
           <ApprovalTimeline flow={flow} />
           <RequestDiscussion requestId={request.id} discussion={discussion} openConsultations={consultations} />
         </div>

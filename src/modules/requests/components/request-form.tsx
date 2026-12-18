@@ -217,8 +217,8 @@ export function RequestForm({ types, draft, submitAction, previewAction, users, 
         }
       }}
     >
-      <div className="grid gap-6 lg:grid-cols-3">
-        <div className="space-y-6 lg:col-span-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        <div className="min-w-0 space-y-6 lg:col-span-2">
           <Card title="Thông tin đề xuất">
             <Form.Item
               name="requestTypeId"
@@ -273,7 +273,7 @@ export function RequestForm({ types, draft, submitAction, previewAction, users, 
           </Card>
         </div>
 
-        <div className="space-y-6">
+        <div className="min-w-0 space-y-6">
           <Card title="Lộ trình phê duyệt (xem trước)">
             {!type ? (
               <p className="text-black/45">Chọn loại đơn để xem các cấp duyệt.</p>

@@ -33,6 +33,19 @@ export async function getFinanceAccess(userId: string) {
   const [row] = await db.select({ role: user.role }).from(user).where(eq(user.id, userId));
   const roles = parseRoles(row?.role);
   const has = (list: readonly string[]) => list.some((r) => roles.includes(r));
+  const today = vnDate();
+  const grants = await db
+    .select({ scope: spendingAuthorizations.scope })
+    .from(spendingAuthorizations)
+    .where(
+      and(
+        eq(spendingAuthorizations.granteeId, userId),
+        isNull(spendingAuthorizations.revokedAt),
+        sql`${spendingAuthorizations.validFrom} <= ${today}`,
+        sql`${spendingAuthorizations.validTo} >= ${today}`,
+      ),
+    );
+  const granted = (scope: string) => grants.some((g) => g.scope === scope);
   return {
     roles,
     canFinance: has(FINANCE_ROLES) || roles.includes("admin"),
@@ -41,6 +54,8 @@ export async function getFinanceAccess(userId: string) {
     canBudget: has(BUDGET_ADMIN_ROLES),
     isChief: roles.includes("chief_accountant"),
     isCeo: roles.includes("ceo"),
+    signsChief: roles.includes("chief_accountant") || granted("CHIEF_ACCOUNTANT"),
+    signsDirector: roles.includes("ceo") || granted("DIRECTOR"),
     isCashier: roles.includes("cashier"),
     isAdmin: roles.includes("admin"),
   };
@@ -235,7 +250,7 @@ const committedSql = sql<string>`coalesce((select sum(case when pv.kind = 'PAYME
   from payment_vouchers pv where pv.request_id = ${requests.id}
   and ((pv.kind = 'PAYMENT' and pv.status <> 'VOIDED') or (pv.kind = 'REVERSAL' and pv.status = 'CONFIRMED'))), 0)::text`;
 
-export async function listPayables() {
+export async function listPayables(viewerId: string) {
   return db
     .select({
       id: requests.id,
@@ -252,6 +267,11 @@ export async function listPayables() {
       completedAt: requests.completedAt,
       unverifiedInvoices: sql<number>`(select count(*) from request_invoices ri where ri.request_id = ${requests.id}
         and ri.voided_at is null and ri.verification_result is distinct from 'VALID')::int`,
+      blockedReason: sql<string | null>`case
+        when ${requests.requesterId} = ${viewerId} then 'Bạn là người làm đơn, không được tự lập phiếu chi'
+        when exists (select 1 from approvals a where a.request_id = ${requests.id} and a.acted_by_id = ${viewerId} and a.result = 'APPROVED')
+          then 'Bạn đã duyệt đơn này nên không được lập phiếu chi (tách bạch nhiệm vụ); nhờ kế toán khác lập'
+        else null end`,
     })
     .from(requests)
     .innerJoin(user, eq(user.id, requests.requesterId))

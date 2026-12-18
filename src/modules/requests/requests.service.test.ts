@@ -77,10 +77,9 @@ describe("diffRevisions", () => {
     const labels = diffRevisions(base, next, schema).map((c) => `${c.section}|${c.label}|${c.before}|${c.after}`);
     assert.deepEqual(labels, [
       "Nội dung|Nhà cung cấp|ABC|XYZ",
-      "Nội dung|Tổng tiền|20000000.00|42000000.00",
-      "Hạng mục|Dòng 1 · Số lượng|1.00|2.00",
-      "Hạng mục|Dòng 1 · Đơn giá|20000000.00|21000000.00",
-      "Hạng mục|Dòng 1 · Thành tiền|20000000.00|42000000.00",
+      "Nội dung|Tổng tiền|20.000.000 đ|42.000.000 đ",
+      "Hạng mục|Dòng 1 · Số lượng|1|2",
+      "Hạng mục|Dòng 1 · Đơn giá|20.000.000 đ|21.000.000 đ",
       "Hạng mục|Dòng 2|—|Chuột",
       "Tệp đính kèm|bao-gia.pdf|bao-gia.pdf|Đã gỡ",
       "Tệp đính kèm|bao-gia-moi.pdf|—|Thêm mới",

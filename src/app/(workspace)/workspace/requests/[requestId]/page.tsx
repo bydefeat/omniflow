@@ -64,11 +64,11 @@ export default async function RequestPage({ params }: PageProps<"/workspace/requ
         }
       />
       {returned && <ReturnNotice info={returned} />}
-      <div className="grid gap-6 lg:grid-cols-3">
-        <div className="lg:col-span-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        <div className="min-w-0 lg:col-span-2">
           <RequestDetail request={request} />
         </div>
-        <div className="space-y-6">
+        <div className="min-w-0 space-y-6">
           <ApprovalTimeline flow={flow} />
           {request.status !== "DRAFT" && (
             <RequestDiscussion

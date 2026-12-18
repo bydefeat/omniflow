@@ -11,6 +11,11 @@ export function parseVnd(value: string | number | bigint): Vnd {
     if (!Number.isSafeInteger(value)) throw new RangeError("Số tiền phải là số nguyên đồng");
     return assertRange(BigInt(value));
   }
+  const decimal = /^(-?\d+)\.(\d{1,2})$/.exec(value.trim());
+  if (decimal) {
+    if (/[1-9]/.test(decimal[2])) throw new RangeError("Số tiền phải là số nguyên đồng");
+    return assertRange(BigInt(decimal[1]));
+  }
   const text = value.trim().replace(/[.\s]/g, "").replace(/đ$/i, "");
   if (!/^-?\d+$/.test(text)) throw new RangeError("Số tiền phải là số nguyên đồng");
   return assertRange(BigInt(text));

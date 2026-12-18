@@ -5,7 +5,7 @@ import Link from "next/link";
 
 import { URGENCY_META } from "@/modules/request-types/request-types.constant";
 import { formatDateTime, formatNumber } from "@/shared/libs/format.lib";
-import { formatVnd } from "@/shared/libs/money.lib";
+import { formatVnd, parseVnd, sumVnd } from "@/shared/libs/money.lib";
 
 import type { RequestDetail as RequestDetailData } from "../requests.query";
 import type { RevisionItem } from "../requests.schema";
@@ -25,6 +25,7 @@ function ItemsTable({ items, totalAmount }: { items: ItemRow[]; totalAmount: str
   const reduced = items.some(
     (i) => i.approvedTotalAmount != null && i.totalAmount != null && i.approvedTotalAmount !== i.totalAmount,
   );
+  const approvedTotal = reduced ? sumVnd(items.map((i) => parseVnd(String(i.approvedTotalAmount ?? i.totalAmount ?? "0")))).toString() : null;
   return (
     <Table
       rowKey={(row) => row.id ?? `${row.name}-${row.unit}-${row.quantity}-${row.unitPrice}`}
@@ -74,7 +75,11 @@ function ItemsTable({ items, totalAmount }: { items: ItemRow[]; totalAmount: str
           <Table.Summary.Cell index={1} align="right">
             <span className="font-semibold">{formatVnd(totalAmount)}</span>
           </Table.Summary.Cell>
-          {reduced && <Table.Summary.Cell index={2} />}
+          {reduced && (
+            <Table.Summary.Cell index={2} align="right">
+              <span className="font-semibold">{formatVnd(approvedTotal)}</span>
+            </Table.Summary.Cell>
+          )}
         </Table.Summary.Row>
       )}
     />
@@ -116,7 +121,7 @@ export function RequestDetail({ request }: { request: RequestDetailData }) {
             </Descriptions.Item>
           )}
           {request.completedAt && (
-            <Descriptions.Item label="Hoàn tất">{formatDateTime(request.completedAt)}</Descriptions.Item>
+            <Descriptions.Item label={request.status === "REJECTED" || request.status === "CANCELLED" ? "Kết thúc lúc" : "Duyệt xong lúc"}>{formatDateTime(request.completedAt)}</Descriptions.Item>
           )}
         </Descriptions>
       </Card>

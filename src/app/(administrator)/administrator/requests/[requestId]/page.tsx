@@ -30,11 +30,11 @@ export default async function AdminRequestPage({ params }: PageProps<"/administr
   return (
     <>
       <PageHeader title={request.code} subtitle={request.typeName} backHref="/administrator/requests" extra={<PrintButton />} />
-      <div className="grid gap-6 lg:grid-cols-3">
-        <div className="lg:col-span-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        <div className="min-w-0 lg:col-span-2">
           <RequestDetail request={request} />
         </div>
-        <div className="space-y-6">
+        <div className="min-w-0 space-y-6">
           <ApprovalTimeline flow={flow} />
           {waiting.map((round) => (
             <div key={round.approvalId} data-print-hidden>

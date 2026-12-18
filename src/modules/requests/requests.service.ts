@@ -117,15 +117,15 @@ type RevisionLike = {
 
 export type RevisionChange = { section: "Nội dung" | "Hạng mục" | "Tệp đính kèm"; label: string; before: string; after: string };
 
-const ITEM_KEY_LABELS: Record<string, string> = {
-  name: "Tên",
-  unit: "ĐVT",
-  quantity: "Số lượng",
-  unitPrice: "Đơn giá",
-  amount: "Thành tiền",
-};
+const ITEM_FIELDS: { key: string; label: string; format: (value: unknown) => string }[] = [
+  { key: "name", label: "Tên", format: (v) => show(v) },
+  { key: "unit", label: "ĐVT", format: (v) => show(v) },
+  { key: "quantity", label: "Số lượng", format: (v) => (v == null || v === "" ? "—" : formatNumber(String(v))) },
+  { key: "unitPrice", label: "Đơn giá", format: (v) => money(v) },
+  { key: "vatRate", label: "Thuế suất", format: (v) => (v == null || v === "" ? "—" : v === "KCT" ? "Không chịu thuế" : `${v}%`) },
+];
 
-const ITEM_IGNORED_KEYS = new Set(["sortOrder"]);
+const money = (value: unknown) => (value == null || value === "" ? "—" : formatVnd(String(value)));
 
 const show = (value: unknown) =>
   value == null || value === "" ? "—" : typeof value === "object" ? JSON.stringify(value) : String(value);
@@ -140,7 +140,7 @@ export function diffRevisions(prev: RevisionLike, next: RevisionLike, formSchema
   for (const field of formSchema) {
     push("Nội dung", field.label, formatFieldValue(field, prev.formData[field.key]), formatFieldValue(field, next.formData[field.key]));
   }
-  push("Nội dung", "Tổng tiền", show(prev.totalAmount), show(next.totalAmount));
+  push("Nội dung", "Tổng tiền", money(prev.totalAmount), money(next.totalAmount));
   const rows = Math.max(prev.items.length, next.items.length);
   for (let i = 0; i < rows; i++) {
     const before = prev.items[i];
@@ -149,9 +149,8 @@ export function diffRevisions(prev: RevisionLike, next: RevisionLike, formSchema
       push("Hạng mục", `Dòng ${i + 1}`, before ? show(before.name) : "—", after ? show(after.name) : "—");
       continue;
     }
-    const keys = new Set([...Object.keys(before), ...Object.keys(after)].filter((k) => !ITEM_IGNORED_KEYS.has(k)));
-    for (const key of keys) {
-      push("Hạng mục", `Dòng ${i + 1} · ${ITEM_KEY_LABELS[key] ?? key}`, show(before[key]), show(after[key]));
+    for (const field of ITEM_FIELDS) {
+      push("Hạng mục", `Dòng ${i + 1} · ${field.label}`, field.format(before[field.key]), field.format(after[field.key]));
     }
   }
   const beforeFiles = new Map(prev.attachments.map((a) => [a.id, a.fileName]));

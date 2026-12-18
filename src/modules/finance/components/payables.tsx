@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, App, Button, Form, Input, InputNumber, Modal, Radio, Table, Tag, Typography } from "antd";
+import { Alert, App, Button, Form, Input, InputNumber, Modal, Radio, Table, Tag, Tooltip, Typography } from "antd";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -31,12 +31,14 @@ function VoucherModal({ row, onClose }: { row: PayableRow; onClose: () => void }
   const { message, modal } = App.useApp();
   const [form] = Form.useForm<Values>();
   const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
   const method = Form.useWatch("method", form);
   const payeeType = Form.useWatch("payeeType", form);
   const remaining = maxVnd(BigInt(row.payableAmount ?? "0") - BigInt(row.committedAmount), 0n);
 
   async function submit(values: Values) {
     setSaving(true);
+    setProblem(null);
     const [result, error] = await prepareVoucherAction({
       requestId: row.id,
       method: values.method,
@@ -51,7 +53,7 @@ function VoucherModal({ row, onClose }: { row: PayableRow; onClose: () => void }
       attachedDocuments: values.attachedDocuments ?? 0,
     });
     setSaving(false);
-    if (error) return message.error(error.message);
+    if (error) return setProblem(error.message);
     if (result.warnings.length) modal.warning({ title: `Đã lập ${result.code}`, content: result.warnings.join("\n") });
     else message.success(`Đã lập ${result.code}, chờ Kế toán trưởng và Giám đốc ký`);
     onClose();
@@ -73,6 +75,7 @@ function VoucherModal({ row, onClose }: { row: PayableRow; onClose: () => void }
       <Typography.Paragraph>
         Phải chi {formatVnd(row.payableAmount)} · đã lập phiếu {formatVnd(row.committedAmount)} · còn được lập <b>{formatVnd(remaining)}</b>
       </Typography.Paragraph>
+      {problem && <Alert type="error" showIcon className="!mb-4" title="Chưa lập được phiếu chi" description={problem} />}
       <Form
         form={form}
         layout="vertical"
@@ -163,13 +166,21 @@ export function PayablesTable({ rows }: { rows: PayableRow[] }) {
           { title: "Duyệt lúc", width: 140, render: (_, r) => formatDateTime(r.completedAt) },
           {
             key: "actions",
-            width: 120,
+            width: 130,
+            fixed: "right",
             render: (_, r) =>
-              BigInt(r.committedAmount) < BigInt(r.payableAmount ?? "0") && (
+              BigInt(r.committedAmount) < BigInt(r.payableAmount ?? "0") &&
+              (r.blockedReason ? (
+                <Tooltip title={r.blockedReason}>
+                  <Button size="small" disabled>
+                    Lập phiếu chi
+                  </Button>
+                </Tooltip>
+              ) : (
                 <Button size="small" type="primary" onClick={() => setSelected(r)}>
                   Lập phiếu chi
                 </Button>
-              ),
+              )),
           },
         ]}
       />

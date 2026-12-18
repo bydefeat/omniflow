@@ -485,7 +485,7 @@ export async function createDocumentFromRequest(tx: Tx, requestId: string, optio
         position: titleForRoles(row.requesterRole),
         department: row.departmentName,
         leaveKind: formValue(request.formData.leaveKind),
-        place: formValue(request.formData.leavePlace ?? request.formData.place ?? "Hà Nội"),
+        place: String(request.formData.leavePlace ?? request.formData.place ?? "").trim(),
         from: formValue(from),
         to: formValue(to),
         handover: request.formData.handover ? formValue(request.formData.handover) : null,

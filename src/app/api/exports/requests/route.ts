@@ -22,7 +22,7 @@ export async function GET(request: Request) {
   }
 
   const csv = toCsv(
-    ["Mã đơn", "Tiêu đề", "Loại đơn", "Mã NV", "Người đề xuất", "Phòng ban", "Trạng thái", "Tổng tiền", "Ngày gửi", "Hoàn tất"],
+    ["Mã đơn", "Tiêu đề", "Loại đơn", "Mã NV", "Người đề xuất", "Phòng ban", "Trạng thái", "Tổng tiền", "Ngày gửi", "Kết thúc duyệt"],
     rows.map((r) => [
       r.code,
       r.title,

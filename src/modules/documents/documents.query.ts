@@ -588,6 +588,13 @@ export async function listDocumentPeople() {
       .orderBy(asc(user.name)),
     db.select({ id: departments.id, name: departments.name }).from(departments).orderBy(asc(departments.name)),
   ]);
-  const people = rows.map((r) => ({ id: r.id, name: r.name, title: titleForRoles(r.role), departmentName: r.departmentName, leader: parseRoles(r.role).some((x) => x !== ROLES.EMPLOYEE && x !== CLERK_ROLE) }));
+  const heads = new Set((await db.select({ headId: departments.headId }).from(departments)).map((d) => d.headId).filter(Boolean));
+  const rank = (role: string | null, id: string) => {
+    const roles = parseRoles(role);
+    return roles.includes("ceo") ? 0 : roles.includes("cfo") ? 1 : heads.has(id) ? 2 : 3;
+  };
+  const people = rows
+    .map((r) => ({ id: r.id, name: r.name, title: titleForRoles(r.role), departmentName: r.departmentName, leader: rank(r.role, r.id) < 3, rank: rank(r.role, r.id) }))
+    .sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name, "vi"));
   return { people, departments: departmentRows };
 }

@@ -283,7 +283,7 @@ export function EnvelopeView({ envelope, viewerId, hasCertificate }: Props) {
             }))}
           />
         </Card>
-        <Card title="Phiên bản" className="lg:col-span-2">
+        <Card title="Phiên bản" className="min-w-0 lg:col-span-2">
           <Table
             size="small"
             rowKey="version"

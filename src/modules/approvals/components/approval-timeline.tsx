@@ -40,8 +40,8 @@ function ApprovalRow({ row }: { row: Row }) {
     <div className="border-l-2 border-black/10 pl-3 text-sm">
       <div className="flex flex-wrap items-center gap-2">
         <span>{row.approverName ?? `Bất kỳ ${roleName(row.approverRole)}`}</span>
-        <Tag color={meta.color}>{meta.label}</Tag>
-        {!row.required && <Tag>Không bắt buộc</Tag>}
+        <Tag color={meta.color}>{row.result === "CANCELLED" ? "Không cần xử lý" : meta.label}</Tag>
+        {!row.required && <Tag title="Bước vẫn đạt khi người này không duyệt">Không bắt buộc</Tag>}
         {row.overdue && <Tag color="error">Quá hạn</Tag>}
         {row.escalatedFromId && <Tag color="purple">Chuyển lên do quá hạn</Tag>}
       </div>

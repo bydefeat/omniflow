@@ -24,6 +24,9 @@ describe("money.lib", () => {
     assert.throws(() => parseVnd(1.5));
     assert.throws(() => parseVnd("1,5"));
     assert.throws(() => parseVnd("abc"));
+    assert.equal(parseVnd("20000000.00"), 20_000_000n);
+    assert.equal(parseVnd("1.000"), 1000n);
+    assert.throws(() => parseVnd("1500000.5"));
     assert.throws(() => parseVnd("1000000000000000000"));
   });
 

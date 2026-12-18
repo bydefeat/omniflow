@@ -6,6 +6,7 @@ import { PDFDocument, type PDFFont, type PDFPage, rgb } from "@cantoo/pdf-lib";
 import { alias } from "drizzle-orm/pg-core";
 import { eq } from "drizzle-orm";
 
+import { getOrganization } from "@/modules/documents/documents.service";
 import { requests } from "@/modules/requests/requests.schema";
 import { user } from "@/modules/users/users.schema";
 import { db } from "@/shared/libs/db.lib";
@@ -126,17 +127,18 @@ export async function renderVoucherPdf(voucherId: string, options: { printedBy: 
   const w = new Writer(page, f);
   const mid = (LEFT + RIGHT) / 2;
   const regime = v.accountingRegime === "TT133" ? "TT133" : "TT99";
+  const org = await getOrganization(db);
 
-  w.text(`Đơn vị: ${ORGANIZATION.name}`, LEFT, 10, true);
+  w.text(`Đơn vị: ${org.name.toUpperCase()}`, LEFT, 10, true);
   w.center("Mẫu số 02 - TT", RIGHT - mm(40), 10, true);
   w.down(13);
-  w.text(`Địa chỉ: ${ORGANIZATION.address}`, LEFT, 9);
+  w.text(`Địa chỉ: ${org.address ?? ORGANIZATION.address}`, LEFT, 9);
   w.down(11);
   w.text(`Mã số thuế: ${ORGANIZATION.taxCode}`, LEFT, 9);
   w.center(`(Theo ${REGIME_LABELS[regime].replace(" của Bộ Tài chính", "")})`, RIGHT - mm(40), 8);
   w.down(30);
 
-  const title = v.kind === "REVERSAL" ? "PHIẾU HỦY CHI" : v.method === "TRANSFER" ? "PHIẾU CHI (ỦY NHIỆM CHI)" : "PHIẾU CHI";
+  const title = v.kind === "REVERSAL" ? "PHIẾU HỦY CHI" : "PHIẾU CHI";
   w.center(title, mid, 16, true);
   w.text(`Số: ${v.code}`, RIGHT - mm(45), 10);
   w.down(16);
