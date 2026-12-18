@@ -38,6 +38,7 @@
     "next": "16.4.2",
     "node-forge": "1.4.5",
     "nodemailer": "10.0.13",
+    "pdfjs-dist": "6.5.438",
     "pkijs": "4.0.1",
     "postgres": "^3.4.9",
     "react": "19.3.0",

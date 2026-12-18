@@ -11,6 +11,7 @@ import {
   PlusCircleOutlined,
   ProfileOutlined,
   SafetyCertificateOutlined,
+  SignatureOutlined,
   SwapOutlined,
   TeamOutlined,
   UserOutlined,
@@ -72,6 +73,12 @@ export const WORKSPACE_NAV: NavItem[] = [
     href: "/workspace/delegations",
     icon: createElement(SwapOutlined),
     access: "delegations",
+  },
+  {
+    key: "signing",
+    label: "Trình ký",
+    href: "/workspace/signing",
+    icon: createElement(SignatureOutlined),
   },
   {
     key: "notifications",
@@ -140,6 +147,12 @@ export const ADMINISTRATOR_NAV: NavGroup[] = [
         label: "Ủy quyền",
         href: "/administrator/delegations",
         icon: createElement(SwapOutlined),
+      },
+      {
+        key: "admin-signatures",
+        label: "Chữ ký số",
+        href: "/administrator/signatures",
+        icon: createElement(SignatureOutlined),
       },
     ],
   },
