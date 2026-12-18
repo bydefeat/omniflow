@@ -76,7 +76,7 @@ test("người duyệt nhận email khi có đơn chờ duyệt", async () => {
 test("lệnh mail:flush gửi email tồn trong hàng đợi, lỗi SMTP thì hẹn gửi lại", async () => {
   const root = path.resolve(__dirname, "../..");
   const flush = (smtp: string) =>
-    execFileSync("npx", ["tsx", "scripts/flush-mail.ts"], {
+    execFileSync(process.execPath, [path.join(root, "node_modules/tsx/dist/cli.mjs"), "scripts/flush-mail.ts"], {
       cwd: root,
       env: { ...process.env, DEFEAT_SMTP_CONNECTION_URL: smtp },
       encoding: "utf8",
