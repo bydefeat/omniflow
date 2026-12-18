@@ -22,6 +22,7 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   experimental: {
+    agentUpgrade: "security",
     authInterrupts: true,
     serverActions: { bodySizeLimit: "11mb" },
     proxyClientMaxBodySize: "11mb",
