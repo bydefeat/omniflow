@@ -21,10 +21,11 @@ Văn bản áp dụng: Luật Kế toán 88/2015/QH13; chế độ kế toán **
 | Phiếu chi đủ ô ký: Giám đốc, KTT, thủ quỹ, người lập, người nhận | Mẫu 02-TT (Phụ lục I TT 99/2025 hoặc TT 133/2016) | GHI NHẬN 5 vai trò; vai trò chức năng `cashier` (Thủ quỹ); người nhận bấm "đã nhận đủ tiền" | `finance.pdf.ts`, `acknowledgeReceipt`, `role.constant.ts` |
 | Ký thay phải có văn bản ủy quyền trong phạm vi, hạn mức, thời hạn | Luật KT Điều 19.2; BLDS Điều 138–143 | CHẶN ký khi không có ủy quyền còn hiệu lực hoặc vượt hạn mức; in "TUQ./KT." và số văn bản; thu hồi được, không xóa | `spending_authorizations`, `activeAuthorization`, `authorizationProblem` |
 | Tách nhiệm vụ: người làm đơn, người duyệt, người lập phiếu, người ký, thủ quỹ khác nhau | Kiểm soát nội bộ (TT 99/2025) | CHẶN ở code và DB `payment_vouchers_segregation` | `segregationProblem`, `finance.schema.ts` |
-| Ký và xác nhận chi là hành vi có chủ đích | Luật GDĐT 2023 Điều 22 | GHI NHẬN: nhập lại mật khẩu (better-auth `verifyPassword`) khi ký, xác nhận chi, lập phiếu hủy chi, xác nhận quyết toán; audit log có người, thời điểm, giá trị trước/sau, IP | `finance.action.ts` `requirePassword`; `recordAudit` |
+| Ký và xác nhận chi là hành vi có chủ đích | Luật GDĐT 2023 Điều 22 | GHI NHẬN: ô ký Kế toán trưởng và Giám đốc trên phiếu chi dùng **cùng cơ chế PIN chứng thư số như ký văn bản** (mở khóa riêng bằng PIN, sai 5 lần khóa 15 phút). Người chưa có chứng thư số còn hiệu lực thì xác nhận bằng mật khẩu tài khoản, màn hình ghi rõ "chưa có chứng thư số". Cách xác nhận lưu ở `chief_sign_method`/`director_sign_method` (`PIN`/`PASSWORD`), không đổi được sau khi ký, in trên phiếu ("Đã ký bằng chứng thư số" hoặc "Đã ký (xác nhận mật khẩu)"). Xác nhận chi, lập phiếu hủy chi, xác nhận quyết toán vẫn nhập lại mật khẩu. Audit log có người, thời điểm, cách xác nhận, giá trị trước/sau, IP | `finance.action.ts` `confirmSigner`, `requirePassword`; `verifySignerPin`; `recordAudit` |
 | Bản in từ chứng từ điện tử có dấu hiệu chuyển đổi | Luật GDĐT Điều 12.2 | GHI NHẬN chân trang "Bản chuyển đổi từ chứng từ điện tử …, người in, lúc …"; ghi căn cứ mẫu theo chế độ kế toán đã chốt trên phiếu | `finance.pdf.ts`, `voucherLegalBasis` |
 | Mẫu tự thiết kế phải có quy chế hạch toán | TT 99/2025 Điều 9 | CẤU HÌNH `accountingRegime` (TT99/TT133) và số quy chế; mỗi phiếu lưu chế độ tại thời điểm lập | setting `accountingRegime`, `accountingPolicyRef` |
 | Lưu chứng từ ghi sổ 10 năm, tài liệu nội bộ 5 năm; không tự hủy | Luật KT Điều 41; NĐ 174/2016 Điều 12–15 | CẤU HÌNH (tối thiểu 10 và 5 năm); không có chức năng xóa hay tự dọn; trigger chặn xóa | settings `retention*`, `finance.guards.ts` |
+| Phiếu chi ghi định khoản Nợ/Có | Mẫu 02-TT (ô "Nợ … Có …"); Luật KT Điều 16 | GHI NHẬN: phiếu lưu định khoản (jsonb `postings`), in ở góc phải phiếu; CHẶN tài khoản ngoài danh mục của chế độ đã chốt trên phiếu, tổng Nợ ≠ tổng Có ≠ số tiền phiếu, bên Có không phải 111x (phiếu chi) hoặc 112x (ủy nhiệm chi). Kế toán lập phiếu sửa được đến trước chữ ký đầu tiên; sau đó trigger DB khóa. Xem mục 6 | `defaultPostings`, `postingProblem`, `updateVoucherPostings`, `finance_guard_voucher` |
 | Chuyển khoản phải có chứng từ thanh toán | Luật GTGT Điều 14.2.b | CHẶN xác nhận chi chuyển khoản khi thiếu số UNC/mã giao dịch và tài khoản người thụ hưởng; DB check | `confirmVoucher`, `payment_vouchers_status_fields` |
 
 ## 2. Hóa đơn
@@ -60,6 +61,12 @@ Văn bản áp dụng: Luật Kế toán 88/2015/QH13; chế độ kế toán **
 | Tạm ứng kỳ trước phải hoàn xong mới tạm ứng kỳ sau | Hướng dẫn TK 141 (kế thừa trong TT 99/2025) | CHẶN tạm ứng mới khi còn khoản quá hạn hoặc vượt số khoản mở tối đa; hạn hoàn ứng tối đa cấu hình (mặc định 15 ngày) | `advanceEligibilityProblem`, `advanceDueDateProblem` |
 | Quyết toán tạm ứng: chênh lệch chi bù hoặc nộp lại | Mẫu 04-TT | Tự tính chênh lệch; chi bù qua phiếu chi; nộp lại phải được kế toán xác nhận đúng số tiền (ghi REFUND vào sổ ngân sách) | `settle`, `onFinalApproved`, `confirmSettlement` |
 
+## 4b. Nghiệm thu trước khi trả nhà cung cấp
+
+| Yêu cầu | Căn cứ | Hệ thống thực thi | Mã nguồn |
+|---|---|---|---|
+| Khoản chi phải có chứng từ chứng minh nghiệp vụ đã phát sinh | Luật KT Điều 16–19 | CHẶN lập phiếu chi cho đề nghị thanh toán liên thông từ đơn mua sắm khi biên bản nghiệm thu chỉ là tệp do người đề nghị tự đánh dấu mà chưa được **kế toán (kế toán, kế toán trưởng) hoặc người duyệt đơn** xác nhận. GHI NHẬN người, thời điểm, tệp được xác nhận (`request_finance.acceptance_confirmed_*`); đánh dấu lại tệp khác thì mất xác nhận. Người làm đơn không tự xác nhận. Biên bản ký số đủ (hồ sơ trình ký `COMPLETED`) được coi là đã xác nhận | `confirmAcceptanceFile`, `acceptanceOf`, `prepareVoucher`; hàng chờ chi gắn nhãn "Chờ xác nhận biên bản nghiệm thu" |
+
 ## 5. Dữ liệu cá nhân
 
 | Yêu cầu | Căn cứ | Hệ thống thực thi | Mã nguồn |
@@ -67,15 +74,34 @@ Văn bản áp dụng: Luật Kế toán 88/2015/QH13; chế độ kế toán **
 | Số tài khoản ngân hàng là dữ liệu nhạy cảm | NĐ 356/2025; Luật 91/2025 | Mã hóa AES-256-GCM khi lưu (khóa `DEFEAT_FIELD_ENCRYPTION_KEY` base64 32 byte; nếu chưa đặt thì dẫn xuất HKDF từ secret phiên — nên đặt riêng khi triển khai; có AAD); chỉ hiện 4 số cuối; chỉ kế toán, KTT, thủ quỹ xem đầy đủ, mỗi lần xem hoặc in đầy đủ đều ghi audit | `field-crypto.lib.ts`, `revealVoucherAccount`, route PDF `?full=1` |
 | Đồng ý rõ ràng, kiểm chứng được, không mặc định | Luật 91/2025; NĐ 356/2025 | Ô đồng ý không tick sẵn; lưu phiên bản, băm SHA-256 nội dung thông báo, thời điểm; thu hồi được; phiếu chi chuyển khoản cho nhân viên chỉ dùng tài khoản đã đồng ý | `registerBankAccount`, `payee_bank_accounts`, `BankAccountForm` |
 
-## 6. Chưa làm
+## 6. Định khoản mặc định trên phiếu chi
 
-- Chữ ký số PKI cho phiếu chi và UNC; hiện là chữ ký nội bộ (nhập lại mật khẩu + audit), chưa băm nội dung phiếu vào chữ ký. Track chữ ký số có thể gắn sau.
+Chế độ: `TT99` trong cấu hình là **Thông tư 99/2025/TT-BTC** (thay TT 200/2014 từ 01/01/2026); `TT133` là Thông tư 133/2016/TT-BTC. Phiếu lưu chế độ tại thời điểm lập, định khoản kiểm theo danh mục của chế độ đó.
+
+Danh mục dùng được (`CHART_OF_ACCOUNTS`, chỉ các tài khoản phát sinh khi chi tiền): 1111, 1121, 1331, 1332, 141, 152, 153, 156, 211, 242, 331, 334, 3335, 3388, 811; thêm 641, 642, 6421–6425, 6427, 6428 (TT99) hoặc 6421 "Chi phí bán hàng", 6422 "Chi phí quản lý doanh nghiệp" (TT133). Chỉ dùng tiền Việt Nam nên bên tiền chỉ có 1111 và 1121.
+
+| Trường hợp | Nợ | Có | Ghi chú |
+|---|---|---|---|
+| Tạm ứng (`ADVANCE`) | 141 | 1111 (tiền mặt) / 1121 (UNC) | |
+| Hoàn ứng, công ty chi bù phần chênh (`SETTLEMENT`) | 141 | 1111 / 1121 | Chi phí thực tế ghi Nợ 642…/Có 141 trên chứng từ quyết toán (Mẫu 04-TT), không trên phiếu chi |
+| Trả nhà cung cấp (người nhận là nhà cung cấp) | 331 | 1111 / 1121 | Giả định hóa đơn đã ghi nhận công nợ (Nợ 152/153/156/211/642, Nợ 133 / Có 331) ở phần hành mua hàng; phiếu chi không tách thuế |
+| Chi trực tiếp cho nhân viên, cá nhân (`PAYMENT`, `PURCHASE`) | TK chi phí của loại đơn (cấu hình), mặc định 642 (TT99) hoặc 6422 (TT133); 1331 phần thuế GTGT được khấu trừ | 1111 / 1121 | Chỉ tách 1331 khi đây là phiếu đầu tiên của đơn và số chi bằng đúng tổng hóa đơn; thuế = tổng tiền thuế các hóa đơn không gắn cờ không được khấu trừ. Các trường hợp khác ghi toàn bộ vào TK chi phí để kế toán tự chia |
+| Phiếu hủy chi | Đảo bên của phiếu gốc | | Nợ 111x/112x, Có tài khoản đối ứng |
+
+Quản trị đặt TK chi phí theo từng loại đơn ở *Quản trị → Cấu hình tài chính → Loại đơn* (cột `finance_type_settings.debit_account`, kiểm theo danh mục của chế độ đang chọn; nếu sau đó đổi chế độ mà tài khoản không còn trong danh mục thì dùng mặc định). Kế toán xem và sửa định khoản ngay trong hộp "Lập phiếu chi" và trên trang phiếu (nút "Sửa định khoản") cho tới khi có chữ ký đầu tiên. Mỗi lần sửa ghi audit `VOUCHER_POSTINGS_CHANGED`.
+
+Hệ thống **không** tự hạch toán sổ cái; định khoản trên phiếu là đề xuất của người lập phiếu, người ký duyệt chịu trách nhiệm theo chữ ký. Không tự chia chi tiết 642x theo nội dung chi vì không đủ căn cứ từ dữ liệu đơn. Khoản khấu trừ thuế TNCN cá nhân vãng lai (3335) chưa tự tách vì phiếu ghi số tiền chi thực tế; kế toán thêm dòng nếu cần.
+
+## 7. Chưa làm
+
+- Chữ ký số PKI cho phiếu chi và UNC: phiếu chi đã xác nhận bằng PIN chứng thư số (mở khóa riêng), nhưng chưa băm nội dung phiếu và ký PAdES/CAdES lên bản phiếu; chưa dùng chứng thư số công cộng.
+- Sổ nhật ký chung, sổ cái từ định khoản phiếu chi; định khoản cho phiếu thu (nộp lại tạm ứng thừa).
 - QR/mã tra cứu trên bản in phiếu chi; mẫu in 03-TT, 04-TT, 05-TT (đã có tiêu đề và ô ký trong `VOUCHER_FORMS`, chưa có hàm in).
 - Lưu tệp XML hóa đơn gốc; cảnh báo hóa đơn loại C thiếu mã cơ quan thuế.
 - Ngoại tệ và tỷ giá; định mức công tác phí theo chức danh/vùng; ma trận nghị quyết HĐQT; điều chỉnh khi trả chậm bằng tiền mặt.
 - Quy trình khóa sổ năm, hủy tài liệu hết hạn có hội đồng, xử lý sự cố lộ dữ liệu.
 
-## 7. Cần xác nhận (hiện là cấu hình, màn hình cấu hình có nhãn "Cần xác nhận")
+## 8. Cần xác nhận (hiện là cấu hình, màn hình cấu hình có nhãn "Cần xác nhận")
 
 1. Nguyên văn TT 99/2025 Điều 9 và ô ký các mẫu 03/04/05-TT.
 2. Nguyên văn NĐ 181/2025 Điều 26 (ngưỡng đã gồm VAT, quy tắc cùng người bán cùng ngày) và các nghị định sửa đổi.
@@ -85,3 +111,6 @@ Văn bản áp dụng: Luật Kế toán 88/2015/QH13; chế độ kế toán **
 6. Gia hạn thuế suất 8% sang 2027: chưa có văn bản, **kiểm tra lại ngay sau 31/12/2026** (bảng thuế suất đang tự chặn 8% từ 01/01/2027).
 7. Luật 91/2025 Điều 19 có miễn xin đồng ý khi trả tiền theo hợp đồng hay không: hệ thống vẫn xin đồng ý.
 8. NĐ 253/2026 Điều 50.2 (TNCN vãng lai): nguồn thứ cấp.
+9. Hệ thống tài khoản Phụ lục II TT 99/2025: danh mục trong `CHART_OF_ACCOUNTS` lấy theo số hiệu kế thừa từ TT 200/2014 (111, 112, 133, 141, 331, 641, 642 và tài khoản cấp 2 của 642); chưa đối chiếu nguyên văn tên và tài khoản cấp 2 của TT 99/2025.
+10. Định khoản chi bù hoàn ứng qua 141 và trả nhà cung cấp qua 331 là cách hạch toán thông dụng, không phải quy định bắt buộc về cách lập phiếu; quy chế hạch toán của doanh nghiệp có thể khác.
+11. Xác nhận ô ký phiếu chi bằng PIN chứng thư số do CA nội bộ cấp là chữ ký điện tử nội bộ (Luật GDĐT 2023), chưa phải chữ ký số công cộng.

@@ -1,4 +1,6 @@
-import { and, asc, eq, gt, isNull } from "drizzle-orm";
+import { and, asc, eq, gt, isNull, or } from "drizzle-orm";
+
+import { approvals } from "@/modules/approvals/approvals.schema";
 
 import { recordAudit } from "@/modules/audit/audit.service";
 import { departments } from "@/modules/departments/departments.schema";
@@ -28,6 +30,7 @@ import {
   type Tx,
   vnd,
 } from "./finance.ledger";
+import { VOUCHER_PREPARER_ROLES } from "./finance.constant";
 import { requestFinance, suppliers } from "./finance.schema";
 import {
   defaultSettlementDue,
@@ -195,7 +198,54 @@ export async function acceptanceOf(tx: Executor, requestId: string) {
         .from(signingEnvelopes)
         .where(eq(signingEnvelopes.id, rf.acceptanceEnvelopeId))
     : [];
-  return { file: file ?? null, envelope: envelope ?? null, done: Boolean(file) || envelope?.status === "COMPLETED" };
+  const [confirmer] =
+    file && rf?.acceptanceConfirmedAttachmentId === file.id && rf.acceptanceConfirmedById
+      ? await tx.select({ name: user.name }).from(user).where(eq(user.id, rf.acceptanceConfirmedById))
+      : [];
+  const signed = envelope?.status === "COMPLETED";
+  return {
+    file: file ?? null,
+    envelope: envelope ?? null,
+    done: Boolean(file) || signed,
+    confirmed: signed || Boolean(confirmer),
+    confirmation: confirmer ? { name: confirmer.name, at: rf!.acceptanceConfirmedAt! } : null,
+  };
+}
+
+export async function acceptanceConfirmProblem(tx: Executor, actor: Actor, requestId: string) {
+  const [request] = await tx.select({ requesterId: requests.requesterId, status: requests.status }).from(requests).where(eq(requests.id, requestId));
+  if (!request) return "Không tìm thấy đơn";
+  if (request.requesterId === actor.id) return "Người làm đơn không tự xác nhận biên bản nghiệm thu của mình";
+  if (!["PENDING", "IN_REVIEW", "APPROVED", "COMPLETED"].includes(String(request.status))) return "Chỉ xác nhận biên bản khi đơn đã trình";
+  if (VOUCHER_PREPARER_ROLES.some((r) => actor.roles.includes(r))) return null;
+  const [approver] = await tx
+    .select({ id: approvals.id })
+    .from(approvals)
+    .where(and(eq(approvals.requestId, requestId), or(eq(approvals.approverId, actor.id), eq(approvals.actedById, actor.id))))
+    .limit(1);
+  return approver ? null : "Chỉ kế toán hoặc người duyệt đơn được xác nhận biên bản nghiệm thu";
+}
+
+export async function confirmAcceptanceFile(tx: Tx, actor: Actor, requestId: string) {
+  const [locked] = await tx.select({ code: requests.code, title: requests.title }).from(requests).where(eq(requests.id, requestId)).for("update");
+  if (!locked) throw new ActionError("NOT_FOUND", "Không tìm thấy đơn");
+  const problem = await acceptanceConfirmProblem(tx, actor, requestId);
+  if (problem) throw new ActionError("FORBIDDEN", problem);
+  const current = await acceptanceOf(tx, requestId);
+  if (!current.file) throw new ActionError("CONFLICT", "Đơn chưa đánh dấu tệp biên bản nghiệm thu");
+  if (current.confirmed) throw new ActionError("CONFLICT", "Biên bản nghiệm thu đã được xác nhận");
+  await ensureRequestFinance(tx, requestId);
+  await tx
+    .update(requestFinance)
+    .set({ acceptanceConfirmedAttachmentId: current.file.id, acceptanceConfirmedById: actor.id, acceptanceConfirmedAt: new Date() })
+    .where(eq(requestFinance.requestId, requestId));
+  await recordAudit(tx, actor, {
+    action: "ACCEPTANCE_CONFIRMED",
+    targetType: "request",
+    targetId: requestId,
+    summary: `${locked.code ?? locked.title}: xác nhận "${current.file.fileName}" là biên bản nghiệm thu đã ký`,
+    changes: { attachmentId: current.file.id },
+  });
 }
 
 export async function validateLinked(tx: Tx, request: { id: string; requesterId: string; kind: string }) {
@@ -243,6 +293,10 @@ async function ownEditablePayment(tx: Tx, requestId: string, actorId: string) {
 export async function markAcceptanceFile(tx: Tx, actor: Actor, input: { requestId: string; attachmentId: string | null }) {
   const { request } = await ownEditablePayment(tx, input.requestId, actor.id);
   await tx.update(attachments).set({ isAcceptanceRecord: false }).where(eq(attachments.requestId, request.id));
+  await tx
+    .update(requestFinance)
+    .set({ acceptanceConfirmedAttachmentId: null, acceptanceConfirmedById: null, acceptanceConfirmedAt: null })
+    .where(eq(requestFinance.requestId, request.id));
   if (!input.attachmentId) return;
   const [marked] = await tx
     .update(attachments)

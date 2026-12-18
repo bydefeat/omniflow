@@ -172,4 +172,31 @@ describe("ràng buộc tài chính ở mức cơ sở dữ liệu", async () => 
       await rejectsIn(tx, (sp) => sp`delete from requests where id = ${f.request}`, /không được xóa/);
     });
   });
+
+  test("phiếu chi: định khoản sửa được khi chưa ký, khóa từ chữ ký đầu tiên; cách xác nhận chữ ký không đổi", opts, async () => {
+    await inRollback(async (tx, f) => {
+      await approve(tx, f.request, "1000000");
+      const voucher = randomUUID();
+      const lines = (debit: string) => [
+        { side: "DEBIT", account: debit, amount: "1000000" },
+        { side: "CREDIT", account: "1111", amount: "1000000" },
+      ];
+      await tx`insert into payment_vouchers (id, request_id, requester_id, series, year, number, code, method, payee_type, payee_name, amount, description, accounting_regime, prepared_by_id, postings)
+        values (${voucher}, ${f.request}, ${f.requester}, 'PC', 2026, 9003, 'PC-T-9003', 'CASH', 'EMPLOYEE', 'Người nhận', 1000000, 'Chi thử', 'TT99', ${f.preparer}, ${tx.json(lines("642"))})`;
+      await tx`update payment_vouchers set postings = ${tx.json(lines("6428"))} where id = ${voucher}`;
+      await rejectsIn(
+        tx,
+        (sp) => sp`update payment_vouchers set chief_sign_method = 'PIN' where id = ${voucher}`,
+        /payment_vouchers_sign_methods/,
+      );
+      await tx`update payment_vouchers set chief_signed_by_id = ${f.chief}, chief_signed_at = now(), chief_sign_method = 'PIN' where id = ${voucher}`;
+      await rejectsIn(tx, (sp) => sp`update payment_vouchers set postings = ${sp.json(lines("642"))} where id = ${voucher}`, /định khoản không được sửa/);
+      await rejectsIn(tx, (sp) => sp`update payment_vouchers set chief_sign_method = 'PASSWORD' where id = ${voucher}`, /không được thay đổi/);
+      await rejectsIn(
+        tx,
+        (sp) => sp`update payment_vouchers set director_signed_by_id = ${f.director}, director_signed_at = now(), director_sign_method = 'OTP' where id = ${voucher}`,
+        /payment_vouchers_sign_methods/,
+      );
+    });
+  });
 });

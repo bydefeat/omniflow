@@ -296,7 +296,7 @@ test("phiếu chi: báo ký cho KTT và giám đốc, báo thủ quỹ khi đủ
 
   expect((await callAction(await as("ketoantruong@omniflow.local"), "signVoucherAction", { voucherId: voucher!.id, slot: "CHIEF", password: PASSWORD }))[1]).toBeNull();
   expect(await notified("thuquy@omniflow.local", `Phiếu chi ${code} đủ chữ ký%`)).toBe(0);
-  expect((await callAction(await as(USERS.ceo.email), "signVoucherAction", { voucherId: voucher!.id, slot: "DIRECTOR", password: PASSWORD }))[1]).toBeNull();
+  expect((await callAction(await as(USERS.ceo.email), "signVoucherAction", { voucherId: voucher!.id, slot: "DIRECTOR", pin: "123456" }))[1]).toBeNull();
   expect(await notified("thuquy@omniflow.local", `Phiếu chi ${code} đủ chữ ký%`)).toBe(1);
 
   const [inboxCounts] = await callAction<{ vouchers: number }>(await as("thuquy@omniflow.local"), "getMyInboxCounts");

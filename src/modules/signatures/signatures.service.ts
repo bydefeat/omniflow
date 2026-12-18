@@ -128,6 +128,14 @@ async function unlockPersonalKey(certificate: Certificate, pin: string, actor: A
   throw new ActionError("UNPROCESSABLE_CONTENT", `Mã PIN không đúng (còn ${PIN_MAX_ATTEMPTS - row.failed} lần thử)`);
 }
 
+export async function verifySignerPin(userId: string, pin: string) {
+  assertPin(pin);
+  const certificate = await activeCertificate("PERSON", userId);
+  assertUsable(certificate, "Bạn chưa kích hoạt chữ ký số. Vào Hồ sơ → Chữ ký số để đặt mã PIN");
+  await unlockPersonalKey(certificate, pin, await userActor(userId));
+  return certificate.serialNumber;
+}
+
 async function storedImage(userId: string | null) {
   const [row] = await db
     .select({ storageKey: userSignatureImages.storageKey })

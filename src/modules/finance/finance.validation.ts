@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { PIN_HINT, PIN_PATTERN } from "@/modules/signatures/signatures.constant";
 import { VAT_RATES } from "@/shared/libs/money.lib";
 
 const id = z.string().min(1).max(64);
@@ -7,6 +8,12 @@ const vnd = z.string().trim().regex(/^\d{1,15}$/, "Số tiền là số nguyên 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Ngày theo dạng YYYY-MM-DD");
 const reason = z.string().trim().min(1, "Ghi lý do").max(500);
 const password = z.string().min(1, "Nhập lại mật khẩu để ký").max(200);
+const account = z.string().trim().regex(/^[1-9]\d{2,5}$/, "Số hiệu tài khoản gồm 3 đến 6 chữ số");
+
+export const postingsInput = z
+  .array(z.object({ side: z.enum(["DEBIT", "CREDIT"]), account, amount: vnd }))
+  .min(2, "Định khoản cần ít nhất một dòng Nợ và một dòng Có")
+  .max(10);
 
 export const financeDetailsInput = z.object({
   requestId: id,
@@ -69,9 +76,19 @@ export const voucherInput = z.object({
   amount: vnd,
   description: z.string().trim().min(1, "Ghi lý do chi").max(500),
   attachedDocuments: z.number().int().min(0).max(999),
+  postings: postingsInput.nullish(),
 });
 
-export const signVoucherInput = z.object({ voucherId: id, slot: z.enum(["CHIEF", "DIRECTOR"]), password });
+export const voucherPostingsInput = z.object({ voucherId: id, postings: postingsInput });
+
+export const signVoucherInput = z
+  .object({
+    voucherId: id,
+    slot: z.enum(["CHIEF", "DIRECTOR"]),
+    pin: z.string().regex(PIN_PATTERN, PIN_HINT).optional(),
+    password: password.optional(),
+  })
+  .refine((v) => v.pin || v.password, { message: "Nhập PIN chứng thư số hoặc mật khẩu để ký" });
 export const confirmVoucherInput = z.object({ voucherId: id, bankReference: z.string().trim().max(50).nullable(), password });
 export const voidVoucherInput = z.object({ voucherId: id, reason });
 export const reversalInput = z.object({ voucherId: id, reason, password });
@@ -100,6 +117,7 @@ export const typeSettingsInput = z.object({
   overBudgetPolicy: z.enum(["BLOCK", "REQUIRE_CEO"]),
   requireInvoices: z.boolean(),
   minAttachments: z.number().int().min(0).max(20),
+  debitAccount: account.or(z.literal("")).nullish(),
 });
 
 const vatRow = z.object({ rate: z.enum(VAT_RATES), validFrom: isoDate.nullable(), validTo: isoDate.nullable() });

@@ -12,8 +12,8 @@ import { db } from "@/shared/libs/db.lib";
 import { parseRoles } from "@/shared/libs/role.lib";
 
 import { BUDGET_ADMIN_ROLES, FINANCE_ROLES, SENSITIVE_DATA_ROLES, VOUCHER_PREPARER_ROLES } from "./finance.constant";
-import { loadSettings, loadTypeSettings, vnd } from "./finance.ledger";
-import { acceptanceOf, capOf, usedOf } from "./finance.links";
+import { loadActor, loadSettings, loadTypeSettings, vnd } from "./finance.ledger";
+import { acceptanceConfirmProblem, acceptanceOf, capOf, usedOf } from "./finance.links";
 import {
   advances,
   budgetLedger,
@@ -289,6 +289,12 @@ export async function listPayables(viewerId: string) {
       supplierBankLast4: suppliers.bankAccountLast4,
       supplierBeneficiary: suppliers.beneficiaryName,
       invoiceSeller: sql<string | null>`(select ri.seller_name from request_invoices ri where ri.request_id = ${requests.id} and ri.voided_at is null order by ri.created_at limit 1)`,
+      typeDebitAccount: financeTypeSettings.debitAccount,
+      invoiceTotal: sql<string>`coalesce((select sum(ri.total_amount) from request_invoices ri where ri.request_id = ${requests.id} and ri.voided_at is null), 0)::text`,
+      deductibleVat: sql<string>`coalesce((select sum(ri.tax_amount) from request_invoices ri where ri.request_id = ${requests.id} and ri.voided_at is null and not ri.vat_non_deductible), 0)::text`,
+      acceptancePending: sql<boolean>`(exists (select 1 from attachments a where a.request_id = ${requests.id} and a.is_acceptance_record and a.removed_at is null)
+        and ${requestFinance.acceptanceConfirmedAt} is null
+        and not exists (select 1 from signing_envelopes e where e.id = ${requestFinance.acceptanceEnvelopeId} and e.status = 'COMPLETED'))`,
     })
     .from(requests)
     .innerJoin(user, eq(user.id, requests.requesterId))
@@ -563,6 +569,7 @@ export async function getFinanceAdminData() {
         overBudgetPolicy: financeTypeSettings.overBudgetPolicy,
         requireInvoices: financeTypeSettings.requireInvoices,
         minAttachments: financeTypeSettings.minAttachments,
+        debitAccount: financeTypeSettings.debitAccount,
       })
       .from(requestTypes)
       .leftJoin(financeTypeSettings, eq(financeTypeSettings.requestTypeId, requestTypes.id))
@@ -709,7 +716,7 @@ export async function getRequestLinks(requestId: string, viewerId: string) {
     if (!problem && (remaining == null || remaining > 0n)) create = { target, remaining: remaining?.toString() ?? null };
   }
 
-  let acceptance: (Awaited<ReturnType<typeof acceptanceOf>> & { files: { id: string; fileName: string }[] }) | null = null;
+  let acceptance: (Awaited<ReturnType<typeof acceptanceOf>> & { files: { id: string; fileName: string }[]; canConfirm: boolean }) | null = null;
   if (request.sourceRequestId) {
     const sourceType = sources.find((s) => s.id === request.sourceRequestId);
     const [sourceRow] = sourceType ? await db.select({ typeId: requests.requestTypeId }).from(requests).where(eq(requests.id, sourceType.id)) : [];
@@ -719,7 +726,10 @@ export async function getRequestLinks(requestId: string, viewerId: string) {
         .from(attachments)
         .where(and(eq(attachments.requestId, requestId), isNull(attachments.removedAt), isNull(attachments.commentId)))
         .orderBy(asc(attachments.uploadedAt));
-      acceptance = { ...(await acceptanceOf(db, requestId)), files };
+      const current = await acceptanceOf(db, requestId);
+      const canConfirm =
+        Boolean(current.file) && !current.confirmed && !(await acceptanceConfirmProblem(db, await loadActor(db, viewerId), requestId));
+      acceptance = { ...current, files, canConfirm };
     }
   }
   if (sources.length === 0 && related.length === 0 && !create && !acceptance) return null;

@@ -10,8 +10,17 @@ import { formatDateTime } from "@/shared/libs/format.lib";
 import { formatVnd, maxVnd } from "@/shared/libs/money.lib";
 
 import { prepareVoucherAction } from "../finance.action";
-import { FINANCE_KIND_LABELS, PAYEE_TYPE_LABELS, PAYMENT_STATUS_META, VOUCHER_METHOD_LABELS } from "../finance.constant";
+import {
+  type AccountingRegime,
+  FINANCE_KIND_LABELS,
+  PAYEE_TYPE_LABELS,
+  PAYMENT_STATUS_META,
+  type PostingLine,
+  VOUCHER_METHOD_LABELS,
+} from "../finance.constant";
 import type { PayableRow } from "../finance.query";
+import { defaultPostings, voucherVat } from "../finance.service";
+import { PostingsEditor } from "./postings-editor";
 
 type Values = {
   method: "CASH" | "TRANSFER";
@@ -24,9 +33,23 @@ type Values = {
   amount: string;
   description: string;
   attachedDocuments: number;
+  postings: PostingLine[];
 };
 
-function VoucherModal({ row, onClose }: { row: PayableRow; onClose: () => void }) {
+function postingsFor(row: PayableRow, regime: AccountingRegime, v: Pick<Values, "method" | "payeeType" | "amount">) {
+  const amount = BigInt(v.amount && /^\d+$/.test(v.amount) ? v.amount : "0");
+  return defaultPostings({
+    regime,
+    kind: row.kind,
+    payeeType: v.payeeType,
+    method: v.method,
+    amount,
+    deductibleVat: voucherVat({ committedBefore: BigInt(row.committedAmount), amount, invoiceTotal: BigInt(row.invoiceTotal), deductibleVat: BigInt(row.deductibleVat) }),
+    typeDebitAccount: row.typeDebitAccount,
+  });
+}
+
+function VoucherModal({ row, regime, onClose }: { row: PayableRow; regime: AccountingRegime; onClose: () => void }) {
   const router = useRouter();
   const { message, modal } = App.useApp();
   const [form] = Form.useForm<Values>();
@@ -37,6 +60,25 @@ function VoucherModal({ row, onClose }: { row: PayableRow; onClose: () => void }
   const remaining = maxVnd(BigInt(row.payableAmount ?? "0") - BigInt(row.committedAmount) - BigInt(row.linkedAmount), 0n);
   const supplierName = row.supplierName ?? row.invoiceSeller;
   const supplierPayee = Boolean(supplierName) && (row.kind === "PURCHASE" || row.kind === "PAYMENT");
+  const base: Pick<Values, "method" | "payeeType" | "amount"> = {
+    method: "TRANSFER",
+    payeeType: supplierPayee ? "SUPPLIER" : "EMPLOYEE",
+    amount: remaining.toString(),
+  };
+  const initialValues = {
+    ...base,
+    ...(supplierPayee
+      ? {
+          payeeName: supplierName,
+          payeeAddress: row.supplierAddress ?? undefined,
+          bankName: row.supplierBankName ?? undefined,
+          beneficiaryName: row.supplierBeneficiary ?? undefined,
+        }
+      : { payeeName: row.requesterName }),
+    description: (row.approvedLines ? `${row.title}: ${row.approvedLines}` : row.title).slice(0, 500),
+    attachedDocuments: row.attachedDocuments,
+    postings: postingsFor(row, regime, base),
+  };
 
   function choosePayee(type: Values["payeeType"]) {
     if (type === "EMPLOYEE") return form.setFieldsValue({ payeeName: row.requesterName, payeeAddress: undefined });
@@ -65,6 +107,7 @@ function VoucherModal({ row, onClose }: { row: PayableRow; onClose: () => void }
       amount: values.amount,
       description: values.description,
       attachedDocuments: values.attachedDocuments ?? 0,
+      postings: values.postings,
     });
     setSaving(false);
     if (error) return setProblem(error.message);
@@ -94,21 +137,10 @@ function VoucherModal({ row, onClose }: { row: PayableRow; onClose: () => void }
         form={form}
         layout="vertical"
         onFinish={submit}
-        initialValues={{
-          method: "TRANSFER",
-          ...(supplierPayee
-            ? {
-                payeeType: "SUPPLIER",
-                payeeName: supplierName,
-                payeeAddress: row.supplierAddress ?? undefined,
-                bankName: row.supplierBankName ?? undefined,
-                beneficiaryName: row.supplierBeneficiary ?? undefined,
-              }
-            : { payeeType: "EMPLOYEE", payeeName: row.requesterName }),
-          amount: remaining.toString(),
-          description: (row.approvedLines ? `${row.title}: ${row.approvedLines}` : row.title).slice(0, 500),
-          attachedDocuments: row.attachedDocuments,
+        onValuesChange={(changed: Partial<Values>, all: Values) => {
+          if ("method" in changed || "payeeType" in changed || "amount" in changed) form.setFieldValue("postings", postingsFor(row, regime, all));
         }}
+        initialValues={initialValues}
       >
         <Form.Item name="method" label="Hình thức chi">
           <Radio.Group optionType="button" options={Object.entries(VOUCHER_METHOD_LABELS).map(([value, label]) => ({ value, label }))} />
@@ -159,22 +191,23 @@ function VoucherModal({ row, onClose }: { row: PayableRow; onClose: () => void }
         <Form.Item name="description" label="Lý do chi" rules={[{ required: true }]}>
           <Input maxLength={500} />
         </Form.Item>
+        <PostingsEditor regime={regime} />
       </Form>
     </Modal>
   );
 }
 
-export function PayablesTable({ rows }: { rows: PayableRow[] }) {
+export function PayablesTable({ rows, regime }: { rows: PayableRow[]; regime: AccountingRegime }) {
   const [selected, setSelected] = useState<PayableRow | null>(null);
   return (
     <>
       <Table
         rowKey="id"
         dataSource={rows}
-        scroll={{ x: 1000 }}
+        scroll={{ x: 1450 }}
         columns={[
           { title: "Đơn", render: (_, r) => <Link href={`/workspace/finance/requests/${r.id}`}>{r.code}</Link>, width: 140 },
-          { title: "Nội dung", render: (_, r) => <>{r.title}<div className="text-xs text-gray-500">{r.requesterName} · {r.departmentName}</div></> },
+          { title: "Nội dung", width: 300, render: (_, r) => <>{r.title}<div className="text-xs text-gray-500">{r.requesterName} · {r.departmentName}</div></> },
           { title: "Loại", width: 150, render: (_, r) => FINANCE_KIND_LABELS[r.kind] },
           { title: "Phải chi", align: "right", width: 140, render: (_, r) => formatVnd(r.payableAmount) },
           { title: "Đã chi", align: "right", width: 140, render: (_, r) => formatVnd(r.paidAmount) },
@@ -186,6 +219,11 @@ export function PayablesTable({ rows }: { rows: PayableRow[] }) {
               <>
                 {r.paymentStatus && <Tag color={PAYMENT_STATUS_META[r.paymentStatus].color}>{PAYMENT_STATUS_META[r.paymentStatus].label}</Tag>}
                 {r.unverifiedInvoices > 0 && <Tag color="warning">{r.unverifiedInvoices} HĐ chưa tra cứu</Tag>}
+                {r.acceptancePending && (
+                  <Link href={`/workspace/finance/requests/${r.id}`}>
+                    <Tag color="warning">Chờ xác nhận biên bản nghiệm thu</Tag>
+                  </Link>
+                )}
               </>
             ),
           },
@@ -195,9 +233,9 @@ export function PayablesTable({ rows }: { rows: PayableRow[] }) {
             width: 130,
             fixed: "right",
             render: (_, r) =>
-              BigInt(r.committedAmount) < BigInt(r.payableAmount ?? "0") &&
-              (r.blockedReason ? (
-                <Tooltip title={r.blockedReason}>
+              BigInt(r.committedAmount) + BigInt(r.linkedAmount) < BigInt(r.payableAmount ?? "0") &&
+              (r.blockedReason || r.acceptancePending ? (
+                <Tooltip title={r.blockedReason ?? "Xác nhận biên bản nghiệm thu người đề nghị tải lên trước khi lập phiếu chi"}>
                   <Button size="small" disabled>
                     Lập phiếu chi
                   </Button>
@@ -210,7 +248,7 @@ export function PayablesTable({ rows }: { rows: PayableRow[] }) {
           },
         ]}
       />
-      {selected && <VoucherModal row={selected} onClose={() => setSelected(null)} />}
+      {selected && <VoucherModal row={selected} regime={regime} onClose={() => setSelected(null)} />}
     </>
   );
 }

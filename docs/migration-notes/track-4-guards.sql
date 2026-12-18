@@ -67,6 +67,14 @@ begin
      or (old.director_signed_by_id is not null and new.director_signed_by_id is distinct from old.director_signed_by_id) then
     raise exception 'Chữ ký đã có trên phiếu chi % không được thay đổi', old.code using errcode = 'check_violation';
   end if;
+  if (old.chief_sign_method is not null and new.chief_sign_method is distinct from old.chief_sign_method)
+     or (old.director_sign_method is not null and new.director_sign_method is distinct from old.director_sign_method) then
+    raise exception 'Cách xác nhận chữ ký trên phiếu chi % không được thay đổi', old.code using errcode = 'check_violation';
+  end if;
+  if (old.chief_signed_by_id is not null or old.director_signed_by_id is not null)
+     and new.postings is distinct from old.postings then
+    raise exception 'Phiếu chi % đã có chữ ký, định khoản không được sửa', old.code using errcode = 'check_violation';
+  end if;
   if not ((old.status = 'DRAFT' and new.status in ('DRAFT', 'APPROVED', 'VOIDED'))
        or (old.status = 'APPROVED' and new.status in ('CONFIRMED', 'VOIDED'))) then
     raise exception 'Không chuyển được phiếu chi % từ % sang %', old.code, old.status, new.status

@@ -15,12 +15,22 @@ import {
   prepareReversalAction,
   revealVoucherAccountAction,
   signVoucherAction,
+  updateVoucherPostingsAction,
   voidVoucherAction,
 } from "../finance.action";
-import { PAYEE_TYPE_LABELS, REGIME_LABELS, VOUCHER_METHOD_LABELS, VOUCHER_STATUS_META } from "../finance.constant";
+import {
+  type PostingLine,
+  PAYEE_TYPE_LABELS,
+  REGIME_LABELS,
+  SIGN_METHOD_LABELS,
+  type SignMethod,
+  VOUCHER_METHOD_LABELS,
+  VOUCHER_STATUS_META,
+} from "../finance.constant";
 import type { FinanceAccess, VoucherDetailData } from "../finance.query";
+import { PostingsEditor, PostingsView } from "./postings-editor";
 
-type StepKind = "sign-chief" | "sign-director" | "confirm" | "reverse" | "void";
+type StepKind = "sign-chief" | "sign-director" | "confirm" | "reverse" | "void" | "postings";
 
 const TITLES: Record<StepKind, string> = {
   "sign-chief": "Kế toán trưởng ký duyệt chi",
@@ -28,11 +38,22 @@ const TITLES: Record<StepKind, string> = {
   confirm: "Xác nhận đã chi tiền",
   reverse: "Lập phiếu hủy chi (bút toán đảo)",
   void: "Hủy phiếu chưa chi",
+  postings: "Sửa định khoản",
 };
 
-type Values = { password?: string; reason?: string; bankReference?: string };
+type Values = { password?: string; pin?: string; reason?: string; bankReference?: string; postings?: PostingLine[] };
 
-export function VoucherDetail({ data, access, viewerId }: { data: VoucherDetailData; access: FinanceAccess; viewerId: string }) {
+export function VoucherDetail({
+  data,
+  access,
+  viewerId,
+  hasCertificate,
+}: {
+  data: VoucherDetailData;
+  access: FinanceAccess;
+  viewerId: string;
+  hasCertificate: boolean;
+}) {
   const router = useRouter();
   const { message } = App.useApp();
   const [step, setStep] = useState<StepKind | null>(null);
@@ -51,7 +72,10 @@ export function VoucherDetail({ data, access, viewerId }: { data: VoucherDetailD
     let error: { message: string } | null = null;
     let nextId: string | null = null;
     if (step === "sign-chief" || step === "sign-director") {
-      [, error] = await signVoucherAction({ voucherId: v.id, slot: step === "sign-chief" ? "CHIEF" : "DIRECTOR", password });
+      const slot = step === "sign-chief" ? "CHIEF" : "DIRECTOR";
+      [, error] = await signVoucherAction(hasCertificate ? { voucherId: v.id, slot, pin: values.pin ?? "" } : { voucherId: v.id, slot, password });
+    } else if (step === "postings") {
+      [, error] = await updateVoucherPostingsAction({ voucherId: v.id, postings: values.postings ?? [] });
     } else if (step === "confirm") {
       [, error] = await confirmVoucherAction({ voucherId: v.id, bankReference: values.bankReference ?? null, password });
     } else if (step === "reverse") {
@@ -89,8 +113,13 @@ export function VoucherDetail({ data, access, viewerId }: { data: VoucherDetailD
     v.status === "APPROVED" && !involved && (v.method === "CASH" ? access.isCashier : access.isCashier || access.roles.includes("accountant"));
   const canReverse = v.kind === "PAYMENT" && v.status === "CONFIRMED" && access.canPrepare && !data.reversal && viewerId !== v.requesterId;
   const canVoid = (v.status === "DRAFT" || v.status === "APPROVED") && (v.preparedById === viewerId || access.isChief);
-  const signed = (name: string | null, at: Date | null, authorized: string | null) =>
-    at ? `${name} · ${formatDateTime(at)}${authorized ? " (ký thay theo ủy quyền)" : ""}` : "Chưa ký";
+  const canEditPostings = v.status === "DRAFT" && !v.chiefSignedById && !v.directorSignedById && v.preparedById === viewerId && access.canPrepare;
+  const regime = v.accountingRegime === "TT133" ? "TT133" : "TT99";
+  const isSigning = step === "sign-chief" || step === "sign-director";
+  const signed = (name: string | null, at: Date | null, authorized: string | null, method: string | null) =>
+    at
+      ? `${name} · ${formatDateTime(at)}${authorized ? " (ký thay theo ủy quyền)" : ""}${method ? ` · xác nhận bằng ${SIGN_METHOD_LABELS[method as SignMethod] ?? method}` : ""}`
+      : "Chưa ký";
 
   return (
     <>
@@ -108,6 +137,9 @@ export function VoucherDetail({ data, access, viewerId }: { data: VoucherDetailD
             {canConfirm && <Button type="primary" onClick={() => setStep("confirm")}>Xác nhận đã chi</Button>}
             {isPayee && v.status === "CONFIRMED" && v.kind === "PAYMENT" && !data.receivedAt && <Button onClick={acknowledge}>Tôi đã nhận đủ tiền</Button>}
             {canReverse && <Button danger onClick={() => setStep("reverse")}>Lập phiếu hủy chi</Button>}
+            {canEditPostings && (
+<Button onClick={() => setStep("postings")}>Sửa định khoản</Button>
+            )}
             {canVoid && <Button danger onClick={() => setStep("void")}>Hủy phiếu</Button>}
           </Space>
         }
@@ -130,6 +162,7 @@ export function VoucherDetail({ data, access, viewerId }: { data: VoucherDetailD
             ...(v.pitWithholdingAmount ? [{ key: "pit", label: "Thuế TNCN khấu trừ dự kiến", children: formatVnd(v.pitWithholdingAmount) }] : []),
             { key: "desc", label: "Lý do chi", children: v.description },
             { key: "docs", label: "Chứng từ gốc kèm theo", children: v.attachedDocuments },
+            { key: "postings", label: "Định khoản", children: <PostingsView regime={regime} postings={v.postings} /> },
             ...(v.method === "TRANSFER"
               ? [
                   {
@@ -150,8 +183,8 @@ export function VoucherDetail({ data, access, viewerId }: { data: VoucherDetailD
                 ]
               : []),
             { key: "prepared", label: "Người lập", children: `${data.preparerName} · ${formatDateTime(v.preparedAt)}` },
-            { key: "chief", label: "Kế toán trưởng", children: signed(data.chiefName, v.chiefSignedAt, v.chiefAuthorizationId) },
-            { key: "director", label: "Giám đốc", children: signed(data.directorName, v.directorSignedAt, v.directorAuthorizationId) },
+            { key: "chief", label: "Kế toán trưởng", children: signed(data.chiefName, v.chiefSignedAt, v.chiefAuthorizationId, v.chiefSignMethod) },
+            { key: "director", label: "Giám đốc", children: signed(data.directorName, v.directorSignedAt, v.directorAuthorizationId, v.directorSignMethod) },
             { key: "cashier", label: "Thủ quỹ / người chi", children: v.confirmedAt ? `${data.confirmerName} · ${formatDateTime(v.confirmedAt)}` : "Chưa chi" },
             { key: "receipt", label: "Người nhận xác nhận", children: data.receivedAt ? formatDateTime(data.receivedAt) : "—" },
             { key: "regime", label: "Chế độ kế toán", children: REGIME_LABELS[v.accountingRegime as keyof typeof REGIME_LABELS] ?? v.accountingRegime },
@@ -161,6 +194,7 @@ export function VoucherDetail({ data, access, viewerId }: { data: VoucherDetailD
       <Modal
         open={step !== null}
         title={step ? TITLES[step] : ""}
+        width={step === "postings" ? 720 : undefined}
         onCancel={() => setStep(null)}
         okText="Xác nhận"
         cancelText="Đóng"
@@ -169,7 +203,24 @@ export function VoucherDetail({ data, access, viewerId }: { data: VoucherDetailD
         onOk={() => form.submit()}
         destroyOnHidden
       >
-        <Form form={form} layout="vertical" onFinish={run}>
+        <Form form={form} layout="vertical" onFinish={run} initialValues={step === "postings" ? { postings: v.postings ?? [] } : undefined}>
+          {step === "postings" && <PostingsEditor regime={regime} />}
+          {isSigning && (
+            <Alert
+              className="mb-4"
+              type={hasCertificate ? "info" : "warning"}
+              title={
+                hasCertificate
+                  ? `Ký duyệt chi ${formatVnd(v.amount)} bằng chứng thư số của bạn. Nhập mã PIN chứng thư số như khi ký văn bản.`
+                  : "Bạn chưa kích hoạt chứng thư số. Chữ ký sẽ được xác nhận bằng mật khẩu tài khoản và ghi rõ cách xác nhận này trên phiếu. Nên kích hoạt chữ ký số tại Hồ sơ → Chữ ký số."
+              }
+            />
+          )}
+          {isSigning && hasCertificate && (
+            <Form.Item name="pin" label="Mã PIN chứng thư số" rules={[{ required: true, pattern: /^\d{6,8}$/, message: "Mã PIN gồm 6–8 chữ số" }]}>
+              <Input.Password autoComplete="off" inputMode="numeric" maxLength={8} />
+            </Form.Item>
+          )}
           {step === "confirm" && (
             <Alert className="mb-4" type="warning" title={`Xác nhận đã chi ${formatVnd(v.amount)} cho ${v.payeeName}. Sau khi xác nhận, phiếu không sửa, không xóa được.`} />
           )}
@@ -183,8 +234,8 @@ export function VoucherDetail({ data, access, viewerId }: { data: VoucherDetailD
               <Input.TextArea rows={2} maxLength={500} />
             </Form.Item>
           )}
-          {step !== "void" && (
-            <Form.Item name="password" label="Nhập lại mật khẩu để ký" rules={[{ required: true }]}>
+          {step !== "void" && step !== "postings" && !(isSigning && hasCertificate) && (
+            <Form.Item name="password" label={isSigning ? "Mật khẩu tài khoản (chưa có chứng thư số)" : "Nhập lại mật khẩu để ký"} rules={[{ required: true }]}>
               <Input.Password autoComplete="current-password" />
             </Form.Item>
           )}

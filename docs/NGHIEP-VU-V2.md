@@ -184,7 +184,7 @@ Người duyệt được **giảm** số lượng hoặc đơn giá từng dòn
 - Sau khi đơn tiền được duyệt, đơn vào **hàng chờ chi** của Kế toán. Kế toán lập **phiếu chi** (tiền mặt) hoặc **ủy nhiệm chi** (chuyển khoản: ngân hàng, số tài khoản, tên người thụ hưởng), có số phiếu theo sổ riêng.
 - Tổng đã chi của một đơn **không vượt** số được duyệt (DB check + khóa dòng). Hỗ trợ chi nhiều lần. Trạng thái chi: `UNPAID`, `PARTIALLY_PAID`, `PAID`.
 - **Tách nhiệm vụ**: người làm đơn, người duyệt và người lập phiếu chi phải khác nhau; phiếu chi phải có Kế toán trưởng (hoặc CFO) duyệt trước khi xác nhận đã chi. Xác nhận chi yêu cầu nhập lại mật khẩu.
-- Phiếu chi in theo mẫu 02-TT của chế độ kế toán đang áp dụng (cấu hình: Thông tư 99/2025/TT-BTC, hiệu lực từ 01/01/2026 thay Thông tư 200/2014; hoặc Thông tư 133/2016 cho doanh nghiệp nhỏ và vừa), có số tiền bằng chữ và đủ 5 ô ký: giám đốc hoặc người được ủy quyền, kế toán trưởng, người lập, thủ quỹ, người nhận tiền.
+- Phiếu chi in theo mẫu 02-TT của chế độ kế toán đang áp dụng (cấu hình: Thông tư 99/2025/TT-BTC, hiệu lực từ 01/01/2026 thay Thông tư 200/2014; hoặc Thông tư 133/2016 cho doanh nghiệp nhỏ và vừa), có số tiền bằng chữ và đủ 5 ô ký: giám đốc hoặc người được ủy quyền, kế toán trưởng, người lập, thủ quỹ, người nhận tiền. Phiếu ghi định khoản Nợ/Có theo danh mục tài khoản của chế độ đó (mặc định theo nghiệp vụ, kế toán sửa được đến trước chữ ký đầu tiên). Kế toán trưởng và giám đốc ký bằng PIN chứng thư số như ký văn bản; người chưa có chứng thư số xác nhận bằng mật khẩu và phiếu ghi rõ cách xác nhận.
 - Đơn đã duyệt bị khóa số tiền; muốn đổi phải làm đơn điều chỉnh (liên kết đơn gốc, đơn gốc bị thay thế, ngân sách điều chỉnh theo).
 
 ### 6.8 Kiểm soát và đối soát

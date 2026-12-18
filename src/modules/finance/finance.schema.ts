@@ -26,6 +26,8 @@ import { signingEnvelopes } from "@/modules/signing/signing.schema";
 import { user } from "@/modules/users/users.schema";
 import { id, timestamps } from "@/shared/libs/schema.lib";
 
+import type { PostingLine } from "./finance.constant";
+
 const money = () => numeric({ precision: 18, scale: 0 });
 
 export const financeKind = pgEnum("finance_kind", ["PAYMENT", "PURCHASE", "ADVANCE", "SETTLEMENT"]);
@@ -68,11 +70,13 @@ export const financeTypeSettings = pgTable(
     overBudgetPolicy: overBudgetPolicy().notNull().default("BLOCK"),
     requireInvoices: boolean().notNull().default(false),
     minAttachments: integer().notNull().default(0),
+    debitAccount: varchar({ length: 10 }),
     ...timestamps,
   },
   (t) => [
     foreignKey({ name: "finance_type_settings_category_fk", columns: [t.expenseCategoryId], foreignColumns: [expenseCategories.id] }),
     check("finance_type_settings_min_attachments", sql`${t.minAttachments} between 0 and 20`),
+    check("finance_type_settings_debit_account", sql`${t.debitAccount} is null or ${t.debitAccount} ~ '^[1-9][0-9]{2,5}$'`),
     check(
       "finance_type_settings_invoices_by_kind",
       sql`${t.kind} not in ('PAYMENT', 'SETTLEMENT') or ${t.requireInvoices}`,
@@ -253,9 +257,16 @@ export const requestFinance = pgTable(
     settlementConfirmedById: text().references(() => user.id),
     acceptanceEnvelopeId: text().references(() => signingEnvelopes.id),
     supplierId: text().references(() => suppliers.id),
+    acceptanceConfirmedAttachmentId: text().references(() => attachments.id),
+    acceptanceConfirmedById: text().references(() => user.id),
+    acceptanceConfirmedAt: timestamp({ withTimezone: true }),
     ...timestamps,
   },
   (t) => [
+    check(
+      "request_finance_acceptance_confirmed",
+      sql`num_nonnulls(${t.acceptanceConfirmedAttachmentId}, ${t.acceptanceConfirmedById}, ${t.acceptanceConfirmedAt}) in (0, 3)`,
+    ),
     uniqueIndex("request_finance_one_active_settlement")
       .on(t.advanceRequestId)
       .where(sql`${t.advanceRequestId} is not null and ${t.linkVoidedAt} is null`),
@@ -460,9 +471,12 @@ export const paymentVouchers = pgTable(
     chiefSignedById: text().references(() => user.id),
     chiefSignedAt: timestamp({ withTimezone: true }),
     chiefAuthorizationId: text(),
+    chiefSignMethod: varchar({ length: 8 }),
     directorSignedById: text().references(() => user.id),
     directorSignedAt: timestamp({ withTimezone: true }),
     directorAuthorizationId: text(),
+    directorSignMethod: varchar({ length: 8 }),
+    postings: jsonb().$type<PostingLine[]>(),
     confirmedById: text().references(() => user.id),
     confirmedAt: timestamp({ withTimezone: true }),
     bankReference: varchar({ length: 50 }),
@@ -508,6 +522,12 @@ export const paymentVouchers = pgTable(
         and (${t.chiefAuthorizationId} is null or ${t.chiefSignedById} is not null)
         and (${t.directorAuthorizationId} is null or ${t.directorSignedById} is not null)`,
     ),
+    check(
+      "payment_vouchers_sign_methods",
+      sql`(${t.chiefSignMethod} is null or (${t.chiefSignMethod} in ('PIN', 'PASSWORD') and ${t.chiefSignedById} is not null))
+        and (${t.directorSignMethod} is null or (${t.directorSignMethod} in ('PIN', 'PASSWORD') and ${t.directorSignedById} is not null))`,
+    ),
+    check("payment_vouchers_postings_array", sql`${t.postings} is null or jsonb_typeof(${t.postings}) = 'array'`),
     check(
       "payment_vouchers_status_fields",
       sql`case ${t.status}
