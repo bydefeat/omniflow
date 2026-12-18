@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import type { ActiveRequestType } from "@/modules/request-types/request-types.query";
+import { isVatRate } from "@/shared/libs/money.lib";
 
 import { createDraft, updateDraft } from "../requests.action";
 import type { DraftForEdit } from "../requests.query";
@@ -71,8 +72,9 @@ export function RequestForm({ types, draft, submitAction, resubmit = false }: Pr
       key: item.id,
       name: item.name,
       unit: item.unit,
-      quantity: Number(item.quantity),
-      unitPrice: Number(item.unitPrice),
+      quantity: item.quantity,
+      unitPrice: item.unitPrice,
+      vatRate: isVatRate(item.vatRate) ? item.vatRate : "KCT",
     })),
   };
 
@@ -92,8 +94,9 @@ export function RequestForm({ types, draft, submitAction, resubmit = false }: Pr
       items: items.map((item) => ({
         name: item.name,
         unit: item.unit,
-        quantity: item.quantity ?? 0,
-        unitPrice: item.unitPrice ?? 0,
+        quantity: item.quantity ?? "0",
+        unitPrice: item.unitPrice ?? "0",
+        vatRate: item.vatRate,
       })),
     };
     const [result, error] = draft

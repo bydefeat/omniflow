@@ -2,7 +2,12 @@ import {
   ApartmentOutlined,
   AuditOutlined,
   BarChartOutlined,
+  BankOutlined,
   BellOutlined,
+  DollarOutlined,
+  FundOutlined,
+  ReconciliationOutlined,
+  WalletOutlined,
   DashboardOutlined,
   FileSearchOutlined,
   FileTextOutlined,
@@ -18,7 +23,7 @@ import {
 } from "@ant-design/icons";
 import { createElement, type ReactNode } from "react";
 
-export type NavAccess = "approvals" | "delegations";
+export type NavAccess = "approvals" | "delegations" | "finance";
 
 export type NavItem = {
   key: string;
@@ -81,6 +86,47 @@ export const WORKSPACE_NAV: NavItem[] = [
     icon: createElement(SignatureOutlined),
   },
   {
+    key: "finance-payables",
+    label: "Hàng chờ chi",
+    href: "/workspace/finance/payables",
+    icon: createElement(DollarOutlined),
+    access: "finance",
+  },
+  {
+    key: "finance-vouchers",
+    label: "Sổ phiếu chi",
+    href: "/workspace/finance/vouchers",
+    icon: createElement(FileTextOutlined),
+    access: "finance",
+  },
+  {
+    key: "finance-budgets",
+    label: "Ngân sách",
+    href: "/workspace/finance/budgets",
+    icon: createElement(FundOutlined),
+    access: "finance",
+  },
+  {
+    key: "finance-advances",
+    label: "Tạm ứng",
+    href: "/workspace/finance/advances",
+    icon: createElement(WalletOutlined),
+    access: "finance",
+  },
+  {
+    key: "finance-reconciliation",
+    label: "Đối soát tiền",
+    href: "/workspace/finance/reconciliation",
+    icon: createElement(ReconciliationOutlined),
+    access: "finance",
+  },
+  {
+    key: "bank-account",
+    label: "Tài khoản nhận tiền",
+    href: "/workspace/finance/bank-account",
+    icon: createElement(BankOutlined),
+  },
+  {
     key: "notifications",
     label: "Thông báo",
     href: "/workspace/notifications",
@@ -141,6 +187,12 @@ export const ADMINISTRATOR_NAV: NavGroup[] = [
         label: "Loại đơn & bước duyệt",
         href: "/administrator/request-types",
         icon: createElement(ProfileOutlined),
+      },
+      {
+        key: "admin-finance",
+        label: "Cấu hình tài chính",
+        href: "/administrator/finance",
+        icon: createElement(DollarOutlined),
       },
       {
         key: "admin-delegations",

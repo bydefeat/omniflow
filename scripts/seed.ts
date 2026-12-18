@@ -1,6 +1,8 @@
 import { eq } from "drizzle-orm";
 
 import type { FormField } from "@/modules/request-types/request-types.validation";
+import { ensureFinanceGuards } from "@/modules/finance/finance.guards";
+import { seedFinance } from "@/modules/finance/finance.seed";
 import { approvalSteps, departments, requestTypes, user } from "@/modules/schema";
 import { ROLES } from "@/shared/constants/role.constant";
 import { auth } from "@/shared/libs/auth.lib";
@@ -188,12 +190,15 @@ async function seedDemo(boardId: string) {
     ],
   });
 
+  await seedFinance({ ensureUser, password, adminEmail: process.env.DEFEAT_SEED_ADMIN_EMAIL ?? "" });
+
   console.info(`Tài khoản demo dùng mật khẩu: ${password}`);
 }
 
 async function main() {
   const boardId = await ensureDepartment("PB_BGD", "Ban Giám đốc");
   await seedAdmin(boardId);
+  await ensureFinanceGuards(db);
   if (process.argv.includes("--demo")) await seedDemo(boardId);
   console.info("Seed xong");
   process.exit(0);

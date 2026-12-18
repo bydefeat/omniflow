@@ -1,0 +1,190 @@
+"use server";
+
+import { headers } from "next/headers";
+
+import { ActionError, authedProcedure } from "@/shared/libs/action.lib";
+import { auth } from "@/shared/libs/auth.lib";
+import { db } from "@/shared/libs/db.lib";
+
+import { type Actor, loadActor, type Tx } from "./finance.ledger";
+import {
+  acknowledgeReceipt,
+  addInvoice,
+  confirmSettlement,
+  confirmVoucher,
+  grantAuthorization,
+  prepareReversal,
+  prepareVoucher,
+  reduceApprovedItems,
+  registerBankAccount,
+  removeInvoice,
+  revealVoucherAccount,
+  revokeAuthorization,
+  revokeBankAccount,
+  saveExpenseCategory,
+  saveFinanceDetails,
+  saveFinanceSetting,
+  saveTypeSettings,
+  setBudgetPlan,
+  signVoucher,
+  verifyInvoice,
+  voidVoucher,
+} from "./finance.operations";
+import {
+  authorizationInput,
+  bankAccountInput,
+  budgetPlanInput,
+  categoryInput,
+  confirmVoucherInput,
+  financeDetailsInput,
+  idInput,
+  invoiceInput,
+  reduceItemsInput,
+  removeInvoiceInput,
+  reversalInput,
+  settingInput,
+  settingValueSchemas,
+  settlementInput,
+  signVoucherInput,
+  typeSettingsInput,
+  verifyInvoiceInput,
+  voidVoucherInput,
+  voucherIdInput,
+  voucherInput,
+} from "./finance.validation";
+
+async function withActor<T>(userId: string, fn: (tx: Tx, actor: Actor) => Promise<T>) {
+  return db.transaction(async (tx) => fn(tx, await loadActor(tx, userId)));
+}
+
+async function requirePassword(password: string) {
+  try {
+    await auth.api.verifyPassword({ body: { password }, headers: await headers() });
+  } catch {
+    throw new ActionError("FORBIDDEN", "Mật khẩu không đúng hoặc phiên đăng nhập đã quá lâu, hãy đăng nhập lại để ký");
+  }
+}
+
+export const saveFinanceDetailsAction = authedProcedure
+  .createServerAction()
+  .input(financeDetailsInput)
+  .handler(async ({ input, ctx }) => withActor(ctx.user.id, (tx, actor) => saveFinanceDetails(tx, actor, input)));
+
+export const addInvoiceAction = authedProcedure
+  .createServerAction()
+  .input(invoiceInput)
+  .handler(async ({ input, ctx }) => withActor(ctx.user.id, (tx, actor) => addInvoice(tx, actor, input)));
+
+export const removeInvoiceAction = authedProcedure
+  .createServerAction()
+  .input(removeInvoiceInput)
+  .handler(async ({ input, ctx }) => withActor(ctx.user.id, (tx, actor) => removeInvoice(tx, actor, input.invoiceId, input.reason)));
+
+export const verifyInvoiceAction = authedProcedure
+  .createServerAction()
+  .input(verifyInvoiceInput)
+  .handler(async ({ input, ctx }) => withActor(ctx.user.id, (tx, actor) => verifyInvoice(tx, actor, input)));
+
+export const reduceApprovedItemsAction = authedProcedure
+  .createServerAction()
+  .input(reduceItemsInput)
+  .handler(async ({ input, ctx }) => {
+    const result = await withActor(ctx.user.id, (tx, actor) => reduceApprovedItems(tx, actor, input.requestId, input.lines));
+    return { before: result.before.toString(), after: result.after.toString() };
+  });
+
+export const prepareVoucherAction = authedProcedure
+  .createServerAction()
+  .input(voucherInput)
+  .handler(async ({ input, ctx }) => withActor(ctx.user.id, (tx, actor) => prepareVoucher(tx, actor, input)));
+
+export const signVoucherAction = authedProcedure
+  .createServerAction()
+  .input(signVoucherInput)
+  .handler(async ({ input, ctx }) => {
+    await requirePassword(input.password);
+    await withActor(ctx.user.id, (tx, actor) => signVoucher(tx, actor, input.voucherId, input.slot));
+  });
+
+export const confirmVoucherAction = authedProcedure
+  .createServerAction()
+  .input(confirmVoucherInput)
+  .handler(async ({ input, ctx }) => {
+    await requirePassword(input.password);
+    const result = await withActor(ctx.user.id, (tx, actor) => confirmVoucher(tx, actor, input.voucherId, input.bankReference));
+    return { paidAmount: result.paidAmount.toString(), paymentStatus: result.paymentStatus };
+  });
+
+export const voidVoucherAction = authedProcedure
+  .createServerAction()
+  .input(voidVoucherInput)
+  .handler(async ({ input, ctx }) => withActor(ctx.user.id, (tx, actor) => voidVoucher(tx, actor, input.voucherId, input.reason)));
+
+export const prepareReversalAction = authedProcedure
+  .createServerAction()
+  .input(reversalInput)
+  .handler(async ({ input, ctx }) => {
+    await requirePassword(input.password);
+    return withActor(ctx.user.id, (tx, actor) => prepareReversal(tx, actor, input.voucherId, input.reason));
+  });
+
+export const acknowledgeReceiptAction = authedProcedure
+  .createServerAction()
+  .input(voucherIdInput)
+  .handler(async ({ input, ctx }) => withActor(ctx.user.id, (tx, actor) => acknowledgeReceipt(tx, actor, input.voucherId)));
+
+export const revealVoucherAccountAction = authedProcedure
+  .createServerAction()
+  .input(voucherIdInput)
+  .handler(async ({ input, ctx }) => withActor(ctx.user.id, (tx, actor) => revealVoucherAccount(tx, actor, input.voucherId)));
+
+export const confirmSettlementAction = authedProcedure
+  .createServerAction()
+  .input(settlementInput)
+  .handler(async ({ input, ctx }) => {
+    await requirePassword(input.password);
+    await withActor(ctx.user.id, (tx, actor) => confirmSettlement(tx, actor, input.requestId, input.receivedAmount));
+  });
+
+export const setBudgetPlanAction = authedProcedure
+  .createServerAction()
+  .input(budgetPlanInput)
+  .handler(async ({ input, ctx }) => withActor(ctx.user.id, (tx, actor) => setBudgetPlan(tx, actor, input)));
+
+export const saveExpenseCategoryAction = authedProcedure
+  .createServerAction()
+  .input(categoryInput)
+  .handler(async ({ input, ctx }) => withActor(ctx.user.id, (tx, actor) => saveExpenseCategory(tx, actor, input)));
+
+export const saveTypeSettingsAction = authedProcedure
+  .createServerAction()
+  .input(typeSettingsInput)
+  .handler(async ({ input, ctx }) => withActor(ctx.user.id, (tx, actor) => saveTypeSettings(tx, actor, input)));
+
+export const saveFinanceSettingAction = authedProcedure
+  .createServerAction()
+  .input(settingInput)
+  .handler(async ({ input, ctx }) => {
+    const parsed = settingValueSchemas[input.key].safeParse(input.value);
+    if (!parsed.success) throw new ActionError("UNPROCESSABLE_CONTENT", parsed.error.issues[0]?.message ?? "Giá trị không hợp lệ");
+    await withActor(ctx.user.id, (tx, actor) => saveFinanceSetting(tx, actor, input.key, parsed.data));
+  });
+
+export const grantAuthorizationAction = authedProcedure
+  .createServerAction()
+  .input(authorizationInput)
+  .handler(async ({ input, ctx }) => withActor(ctx.user.id, (tx, actor) => grantAuthorization(tx, actor, input)));
+
+export const revokeAuthorizationAction = authedProcedure
+  .createServerAction()
+  .input(idInput)
+  .handler(async ({ input, ctx }) => withActor(ctx.user.id, (tx, actor) => revokeAuthorization(tx, actor, input.id)));
+
+export const registerBankAccountAction = authedProcedure
+  .createServerAction()
+  .input(bankAccountInput)
+  .handler(async ({ input, ctx }) => withActor(ctx.user.id, (tx, actor) => registerBankAccount(tx, actor, input)));
+
+export const revokeBankAccountAction = authedProcedure
+  .createServerAction()
+  .handler(async ({ ctx }) => withActor(ctx.user.id, (tx, actor) => revokeBankAccount(tx, actor)));

@@ -6,6 +6,7 @@ import { requestTypes } from "@/modules/request-types/request-types.schema";
 import { buildFormValidator, type FormField } from "@/modules/request-types/request-types.validation";
 import { ActionError, authedProcedure } from "@/shared/libs/action.lib";
 import { db } from "@/shared/libs/db.lib";
+import { computeLine, computeTotals, normalizeQuantity, parseVnd } from "@/shared/libs/money.lib";
 import { deleteStoredFile, saveFile } from "@/shared/libs/storage.lib";
 
 import {
@@ -54,24 +55,31 @@ function parseDraftFormData(type: { formSchema: FormField[] }, formData: Record<
 
 async function replaceItems(tx: Tx, requestId: string, items: LineItemInput[], hasLineItems: boolean) {
   await tx.delete(requestItems).where(eq(requestItems.requestId, requestId));
-  if (hasLineItems && items.length > 0) {
-    await tx.insert(requestItems).values(
-      items.map((item, index) => ({
-        requestId,
-        sortOrder: index + 1,
-        name: item.name,
-        unit: item.unit,
-        quantity: String(item.quantity),
-        unitPrice: String(item.unitPrice),
-      })),
-    );
-  }
+  const kept = hasLineItems ? items : [];
+  const lines = kept.map((item) => computeLine(item));
+  const rows = kept.map((item, index) => {
+    const line = lines[index];
+    return {
+      requestId,
+      sortOrder: index + 1,
+      name: item.name,
+      unit: item.unit,
+      quantity: normalizeQuantity(item.quantity),
+      unitPrice: parseVnd(item.unitPrice).toString(),
+      vatRate: item.vatRate,
+      amount: line.amount.toString(),
+      taxAmount: line.taxAmount.toString(),
+      totalAmount: line.totalAmount.toString(),
+    };
+  });
+  if (rows.length > 0) await tx.insert(requestItems).values(rows);
+  const totals = hasLineItems ? computeTotals(lines) : null;
   await tx
     .update(requests)
     .set({
-      totalAmount: hasLineItems
-        ? sql`(select coalesce(sum(${requestItems.amount}), 0) from ${requestItems} where ${requestItems.requestId} = ${requestId})`
-        : null,
+      subtotalAmount: totals?.amount.toString() ?? null,
+      taxAmount: totals?.taxAmount.toString() ?? null,
+      totalAmount: totals?.totalAmount.toString() ?? null,
     })
     .where(eq(requests.id, requestId));
 }

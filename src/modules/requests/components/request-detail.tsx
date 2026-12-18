@@ -2,7 +2,8 @@
 
 import { Card, Collapse, Descriptions, Table } from "antd";
 
-import { formatDateTime, formatMoney, formatNumber } from "@/shared/libs/format.lib";
+import { formatDateTime, formatNumber } from "@/shared/libs/format.lib";
+import { formatVnd } from "@/shared/libs/money.lib";
 
 import type { RequestDetail as RequestDetailData } from "../requests.query";
 import type { RevisionItem } from "../requests.schema";
@@ -10,30 +11,68 @@ import { formatFieldValue } from "../requests.service";
 import { AttachmentsPanel } from "./attachments-panel";
 import { RequestStatusTag } from "./request-status-tag";
 
-function ItemsTable({ items, totalAmount }: { items: (RevisionItem & { id?: string })[]; totalAmount: string | null }) {
+type ItemRow = RevisionItem & {
+  id?: string;
+  approvedQuantity?: string | null;
+  approvedUnitPrice?: string | null;
+  approvedTotalAmount?: string | null;
+  reductionReason?: string | null;
+};
+
+function ItemsTable({ items, totalAmount }: { items: ItemRow[]; totalAmount: string | null }) {
+  const reduced = items.some(
+    (i) => i.approvedTotalAmount != null && i.totalAmount != null && i.approvedTotalAmount !== i.totalAmount,
+  );
   return (
     <Table
       rowKey={(row) => row.id ?? `${row.name}-${row.unit}-${row.quantity}-${row.unitPrice}`}
       size="small"
       pagination={false}
       dataSource={items}
-      scroll={{ x: 640 }}
+      scroll={{ x: 900 }}
       columns={[
         { title: "#", width: 48, render: (_, __, index) => index + 1 },
         { title: "Tên hàng hóa / chi phí", dataIndex: "name" },
-        { title: "ĐVT", dataIndex: "unit", width: 80 },
-        { title: "Số lượng", dataIndex: "quantity", width: 100, align: "right", render: formatNumber },
-        { title: "Đơn giá", dataIndex: "unitPrice", width: 140, align: "right", render: formatMoney },
-        { title: "Thành tiền", dataIndex: "amount", width: 150, align: "right", render: formatMoney },
+        { title: "ĐVT", dataIndex: "unit", width: 70 },
+        { title: "Số lượng", dataIndex: "quantity", width: 90, align: "right", render: formatNumber },
+        { title: "Đơn giá chưa thuế", dataIndex: "unitPrice", width: 140, align: "right", render: (v) => formatVnd(v) },
+        {
+          title: "Thuế suất",
+          dataIndex: "vatRate",
+          width: 80,
+          align: "center",
+          render: (v?: string) => (v ? (v === "KCT" ? "KCT" : `${v}%`) : "—"),
+        },
+        { title: "Tiền thuế", dataIndex: "taxAmount", width: 120, align: "right", render: (v) => formatVnd(v ?? null) },
+        {
+          title: "Thành tiền",
+          width: 140,
+          align: "right",
+          render: (_, row) => formatVnd(row.totalAmount ?? row.amount),
+        },
+        ...(reduced
+          ? [
+              {
+                title: "Được duyệt",
+                width: 160,
+                align: "right" as const,
+                render: (_: unknown, row: ItemRow) =>
+                  row.approvedTotalAmount == null ? "—" : (
+                    <span title={row.reductionReason ?? undefined}>{formatVnd(row.approvedTotalAmount)}</span>
+                  ),
+              },
+            ]
+          : []),
       ]}
       summary={() => (
         <Table.Summary.Row>
-          <Table.Summary.Cell index={0} colSpan={5} align="right">
+          <Table.Summary.Cell index={0} colSpan={7} align="right">
             <span className="font-medium">Tổng cộng</span>
           </Table.Summary.Cell>
           <Table.Summary.Cell index={1} align="right">
-            <span className="font-semibold">{formatMoney(totalAmount)}</span>
+            <span className="font-semibold">{formatVnd(totalAmount)}</span>
           </Table.Summary.Cell>
+          {reduced && <Table.Summary.Cell index={2} />}
         </Table.Summary.Row>
       )}
     />
@@ -57,7 +96,7 @@ export function RequestDetail({ request }: { request: RequestDetailData }) {
           <Descriptions.Item label="Ngày gửi">{formatDateTime(request.submittedAt)}</Descriptions.Item>
           {request.hasLineItems && (
             <Descriptions.Item label="Tổng tiền">
-              <span className="font-semibold">{formatMoney(request.totalAmount)}</span>
+              <span className="font-semibold">{formatVnd(request.totalAmount)}</span>
             </Descriptions.Item>
           )}
           {request.completedAt && (

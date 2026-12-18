@@ -4,6 +4,7 @@ export const FIELD_TYPE_LABELS: Record<FieldType, string> = {
   text: "Văn bản ngắn",
   textarea: "Văn bản dài",
   number: "Số",
+  money: "Số tiền (VNĐ)",
   date: "Ngày",
   dateRange: "Khoảng ngày",
   select: "Lựa chọn",

@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { FUNCTIONAL_ROLES } from "@/shared/constants/role.constant";
 
-export const FIELD_TYPES = ["text", "textarea", "number", "date", "dateRange", "select"] as const;
+export const FIELD_TYPES = ["text", "textarea", "number", "money", "date", "dateRange", "select"] as const;
 
 export type FieldType = (typeof FIELD_TYPES)[number];
 
@@ -106,6 +106,11 @@ export function buildFormValidator(fields: FormField[], options: { partial?: boo
       case "number":
         schema = required ? z.number(requiredMessage) : z.number().nullish();
         break;
+      case "money": {
+        const amount = z.string(requiredMessage).regex(/^\d{1,15}$/, "Số tiền là số nguyên đồng, không âm");
+        schema = required ? amount : amount.nullish();
+        break;
+      }
       case "date":
         schema = required ? z.iso.date(requiredMessage) : z.iso.date().nullish();
         break;

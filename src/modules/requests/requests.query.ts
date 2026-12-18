@@ -27,7 +27,14 @@ async function loadChildren(requestId: string, { withRemoved }: { withRemoved: b
         unit: requestItems.unit,
         quantity: requestItems.quantity,
         unitPrice: requestItems.unitPrice,
+        vatRate: requestItems.vatRate,
         amount: requestItems.amount,
+        taxAmount: requestItems.taxAmount,
+        totalAmount: requestItems.totalAmount,
+        approvedQuantity: requestItems.approvedQuantity,
+        approvedUnitPrice: requestItems.approvedUnitPrice,
+        approvedTotalAmount: requestItems.approvedTotalAmount,
+        reductionReason: requestItems.reductionReason,
       })
       .from(requestItems)
       .where(eq(requestItems.requestId, requestId))
@@ -76,7 +83,13 @@ export async function getRequestDetail(requestId: string) {
       title: requests.title,
       reason: requests.reason,
       formData: requests.formData,
+      subtotalAmount: requests.subtotalAmount,
+      taxAmount: requests.taxAmount,
       totalAmount: requests.totalAmount,
+      approvedAmount: requests.approvedAmount,
+      payableAmount: requests.payableAmount,
+      paidAmount: requests.paidAmount,
+      paymentStatus: requests.paymentStatus,
       status: requests.status,
       submittedAt: requests.submittedAt,
       completedAt: requests.completedAt,

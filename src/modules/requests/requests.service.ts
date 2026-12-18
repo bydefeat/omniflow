@@ -1,11 +1,14 @@
 import type { FormField } from "@/modules/request-types/request-types.validation";
 import { formatDate, formatNumber } from "@/shared/libs/format.lib";
+import { formatVnd } from "@/shared/libs/money.lib";
 
 export function formatFieldValue(field: FormField, value: unknown) {
   if (value == null || value === "") return "—";
   switch (field.type) {
     case "number":
       return formatNumber(value as number);
+    case "money":
+      return typeof value === "string" && /^\d{1,15}$/.test(value) ? formatVnd(value) : "—";
     case "date":
       return formatDate(value as string);
     case "dateRange": {

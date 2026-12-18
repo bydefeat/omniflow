@@ -2,24 +2,33 @@
 
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import { type ColumnDef, tableFeatures, useTable } from "@tanstack/react-table";
-import { Button, Input, InputNumber, theme } from "antd";
+import { Button, Input, InputNumber, Select, theme } from "antd";
 
-import { formatMoney } from "@/shared/libs/format.lib";
+import { computeLine, computeTotals, formatVnd, isPositiveQuantity, type LineMoney, VAT_RATES, type VatRate } from "@/shared/libs/money.lib";
 
-import { lineAmountCents, MAX_AMOUNT, MAX_QUANTITY } from "../requests.validation";
+import { MoneyInput } from "./money-input";
 
 export type LineItemValue = {
   key: string;
   name: string;
   unit: string;
-  quantity: number | null;
-  unitPrice: number | null;
+  quantity: string | null;
+  unitPrice: string | null;
+  vatRate: VatRate;
 };
 
 const features = tableFeatures({});
 
-export const amountOf = (item: Pick<LineItemValue, "quantity" | "unitPrice">) =>
-  lineAmountCents(item.quantity ?? 0, item.unitPrice ?? 0) / 100;
+const ZERO: LineMoney = { amount: 0n, taxAmount: 0n, totalAmount: 0n };
+
+export function lineMoneyOf(item: Pick<LineItemValue, "quantity" | "unitPrice" | "vatRate">): LineMoney {
+  if (!item.quantity || !item.unitPrice || !isPositiveQuantity(item.quantity)) return ZERO;
+  try {
+    return computeLine({ quantity: item.quantity, unitPrice: item.unitPrice, vatRate: item.vatRate });
+  } catch {
+    return ZERO;
+  }
+}
 
 export const isBlankLineItem = (item: LineItemValue) => !item.name.trim() && !item.unit.trim() && item.unitPrice == null;
 
@@ -27,35 +36,22 @@ export function lineItemProblem(item: LineItemValue) {
   const missing = [
     !item.name.trim() && "tên",
     !item.unit.trim() && "đơn vị tính",
-    !item.quantity && "số lượng",
+    !(item.quantity && isPositiveQuantity(item.quantity)) && "số lượng",
     item.unitPrice == null && "đơn giá",
   ].filter(Boolean);
   return missing.length > 0 ? `thiếu ${missing.join(", ")}` : null;
-}
-
-function formatVnd(value: number | string | undefined, info: { userTyping: boolean; input: string }) {
-  if (info.userTyping) return info.input;
-  if (value == null || value === "") return "";
-  const [integer, decimals] = String(value).split(".");
-  return integer.replace(/\B(?=(\d{3})+(?!\d))/g, ".") + (decimals ? `,${decimals}` : "");
-}
-
-const VND_PATTERN = /^(\d{1,3}(\.\d{3})*|\d+)(,\d{0,2})?$/;
-
-function parseVnd(text: string | undefined) {
-  const value = (text ?? "").trim();
-  if (!value) return "";
-  if (!VND_PATTERN.test(value)) return "NaN";
-  return value.replace(/\./g, "").replace(",", ".");
 }
 
 export const newLineItem = (): LineItemValue => ({
   key: crypto.randomUUID(),
   name: "",
   unit: "",
-  quantity: 1,
+  quantity: "1",
   unitPrice: null,
+  vatRate: "KCT",
 });
+
+const VAT_OPTIONS = VAT_RATES.map((rate) => ({ value: rate, label: rate === "KCT" ? "KCT" : `${rate}%` }));
 
 type Props = {
   value?: LineItemValue[];
@@ -98,38 +94,52 @@ export function LineItemsTable({ value = [], onChange }: Props) {
       id: "quantity",
       header: "Số lượng",
       cell: ({ row }) => (
-        <InputNumber
+        <InputNumber<string>
+          stringMode
           className="!w-full"
-          min={0.01}
-          max={MAX_QUANTITY}
+          min="0.01"
+          max="99999999.99"
           precision={2}
-          step={1}
+          step="1"
           decimalSeparator=","
           value={row.original.quantity}
-          onChange={(quantity) => update(row.original.key, { quantity })}
+          onChange={(quantity) => update(row.original.key, { quantity: quantity == null ? null : String(quantity) })}
         />
       ),
     },
     {
       id: "unitPrice",
-      header: "Đơn giá (VNĐ)",
+      header: "Đơn giá chưa thuế",
       cell: ({ row }) => (
-        <InputNumber<number>
-          className="!w-full"
-          min={0}
-          max={MAX_AMOUNT}
-          step={1000}
-          value={row.original.unitPrice}
-          formatter={formatVnd}
-          parser={parseVnd as unknown as (text: string | undefined) => number}
-          onChange={(unitPrice) => update(row.original.key, { unitPrice })}
+        <MoneyInput value={row.original.unitPrice} onChange={(unitPrice) => update(row.original.key, { unitPrice })} />
+      ),
+    },
+    {
+      id: "vatRate",
+      header: "Thuế suất",
+      cell: ({ row }) => (
+        <Select
+          className="w-full"
+          value={row.original.vatRate}
+          options={VAT_OPTIONS}
+          onChange={(vatRate) => update(row.original.key, { vatRate })}
         />
       ),
     },
     {
       id: "amount",
+      header: "Tiền trước thuế",
+      cell: ({ row }) => <span className="whitespace-nowrap">{formatVnd(lineMoneyOf(row.original).amount)}</span>,
+    },
+    {
+      id: "taxAmount",
+      header: "Tiền thuế",
+      cell: ({ row }) => <span className="whitespace-nowrap">{formatVnd(lineMoneyOf(row.original).taxAmount)}</span>,
+    },
+    {
+      id: "totalAmount",
       header: "Thành tiền",
-      cell: ({ row }) => <span className="whitespace-nowrap">{formatMoney(amountOf(row.original))}</span>,
+      cell: ({ row }) => <span className="whitespace-nowrap">{formatVnd(lineMoneyOf(row.original).totalAmount)}</span>,
     },
     {
       id: "actions",
@@ -153,20 +163,28 @@ export function LineItemsTable({ value = [], onChange }: Props) {
     getRowId: (row) => row.key,
   });
 
-  const total = value.reduce((sum, item) => sum + amountOf(item), 0);
+  const totals = computeTotals(value.map(lineMoneyOf));
   const widths: Record<string, string> = {
     index: "w-10",
-    unit: "w-24",
+    unit: "w-20",
     quantity: "w-28",
     unitPrice: "w-44",
-    amount: "w-36 text-right",
+    vatRate: "w-24",
+    amount: "w-32 text-right",
+    taxAmount: "w-28 text-right",
+    totalAmount: "w-32 text-right",
     actions: "w-12",
   };
+  const footer: [string, bigint][] = [
+    ["Cộng tiền hàng", totals.amount],
+    ["Thuế GTGT", totals.taxAmount],
+    ["Tổng cộng thanh toán", totals.totalAmount],
+  ];
 
   return (
     <div>
       <div className="overflow-x-auto rounded-lg" style={{ border: `1px solid ${token.colorBorderSecondary}` }}>
-        <table className="w-full min-w-[760px] border-collapse text-sm">
+        <table className="w-full min-w-[1080px] border-collapse text-sm">
           <thead style={{ background: token.colorFillAlter }}>
             {table.getHeaderGroups().map((group) => (
               <tr key={group.id}>
@@ -197,15 +215,20 @@ export function LineItemsTable({ value = [], onChange }: Props) {
             )}
           </tbody>
           <tfoot>
-            <tr style={{ borderTop: `1px solid ${token.colorBorderSecondary}` }}>
-              <td colSpan={5} className="px-3 py-2 text-right font-medium">
-                Tổng cộng
-              </td>
-              <td className="px-3 py-2 text-right font-semibold whitespace-nowrap" style={{ color: token.colorPrimary }}>
-                {formatMoney(total)}
-              </td>
-              <td />
-            </tr>
+            {footer.map(([label, amount], index) => (
+              <tr key={label} style={{ borderTop: index === 0 ? `1px solid ${token.colorBorderSecondary}` : undefined }}>
+                <td colSpan={8} className="px-3 py-1.5 text-right font-medium">
+                  {label}
+                </td>
+                <td
+                  className="px-3 py-1.5 text-right whitespace-nowrap"
+                  style={index === 2 ? { color: token.colorPrimary, fontWeight: 600 } : undefined}
+                >
+                  {formatVnd(amount)}
+                </td>
+                <td />
+              </tr>
+            ))}
           </tfoot>
         </table>
       </div>
