@@ -1,7 +1,10 @@
 import { eq } from "drizzle-orm";
 
 import type { ApprovalStepConfig, AssigneeKind, FormField, Urgency } from "@/modules/request-types/request-types.validation";
+import { seedAssets } from "@/modules/assets/assets.seed";
+import { seedBookings } from "@/modules/bookings/bookings.seed";
 import { ensureFinanceGuards } from "@/modules/finance/finance.guards";
+import { seedRecords } from "@/modules/records/records.seed";
 import { seedFinance } from "@/modules/finance/finance.seed";
 import type { DocumentKind } from "@/modules/documents/documents.constant";
 import { seedDocuments } from "@/modules/documents/documents.seed";
@@ -218,10 +221,21 @@ async function seedDemo(boardId: string) {
     roles: [],
   });
   await db.update(user).set({ banned: true, banReason: "Đã nghỉ việc" }).where(eq(user.id, locked));
+  const officeId = await ensureDepartment("PB_HC", "Hành chính - Quản trị");
+  const officeManager = await ensureUser({
+    email: "hanhchinh@omniflow.local",
+    password,
+    name: "Phan Thị Mai",
+    employeeCode: "NV0031",
+    departmentId: officeId,
+    managerId: ceo,
+    roles: ["office_manager"],
+  });
 
   await db.update(departments).set({ headId: itLead }).where(eq(departments.id, itId));
   await db.update(departments).set({ headId: cfo }).where(eq(departments.id, accountingId));
   await db.update(departments).set({ headId: ceo }).where(eq(departments.id, boardId));
+  await db.update(departments).set({ headId: officeManager }).where(eq(departments.id, officeId));
 
   const [delegation] = await db.select({ id: delegations.id }).from(delegations).where(eq(delegations.delegatorId, itLead));
   if (!delegation) {
@@ -388,10 +402,28 @@ async function seedDemo(boardId: string) {
     ],
   });
 
+  await ensureRequestType({
+    code: "VEHICLE",
+    name: "Đề nghị sử dụng xe",
+    description: "Tạo tự động khi đặt xe ở mục Phòng họp & xe; xe chỉ được giữ lịch sau khi hành chính duyệt.",
+    slaHours: 8,
+    hasLineItems: false,
+    formSchema: [
+      { key: "vehicle", label: "Xe", type: "text", required: true },
+      { key: "tripTime", label: "Thời gian sử dụng", type: "text", required: true },
+      { key: "destination", label: "Nơi đến", type: "text", required: true },
+      { key: "passengers", label: "Số người đi", type: "number", required: true },
+    ],
+    steps: [{ name: "Hành chính duyệt điều xe", mode: "ANY", assignees: [{ kind: "ROLE", role: "office_manager" }] }],
+  });
+
   await seedFinance({ ensureUser, password, adminEmail: process.env.DEFEAT_SEED_ADMIN_EMAIL ?? "" });
   await seedDocuments({ password, demo: true });
   await seedSignatures();
   await seedLeave();
+  await seedBookings(true);
+  const { requestIds } = await seedAssets();
+  await seedRecords({ requestIds });
 
   console.info(`Tài khoản demo dùng mật khẩu: ${password}`);
 }
@@ -402,7 +434,10 @@ async function main() {
   await ensureFinanceGuards(db);
   await seedHolidays();
   if (process.argv.includes("--demo")) await seedDemo(boardId);
-  else await seedDocuments({ password: "", demo: false });
+  else {
+    await seedDocuments({ password: "", demo: false });
+    await seedBookings(false);
+  }
   console.info("Seed xong");
   process.exit(0);
 }

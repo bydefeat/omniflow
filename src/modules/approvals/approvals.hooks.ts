@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 
+import * as bookings from "@/modules/bookings/bookings.hooks";
 import { createDocumentFromRequest } from "@/modules/documents/documents.service";
 import * as finance from "@/modules/finance/finance.hooks";
 import * as leave from "@/modules/leave/leave.hooks";
@@ -34,6 +35,7 @@ export async function onResubmitted(tx: HookTx, requestId: string, actorId: stri
 export async function onFinalApproved(tx: HookTx, requestId: string, actorId?: string): Promise<void> {
   await finance.onFinalApproved(tx, requestId, actorId);
   await leave.onFinalApproved(tx, requestId);
+  await bookings.onFinalApproved(tx, requestId);
   const [type] = await tx
     .select({ kind: requestTypes.outputDocumentKind })
     .from(requests)
@@ -53,6 +55,7 @@ export async function onFinalApproved(tx: HookTx, requestId: string, actorId?: s
 export async function onClosed(tx: HookTx, requestId: string, reason: CloseReason, actorId?: string): Promise<void> {
   await finance.onClosed(tx, requestId, reason, actorId);
   await leave.onClosed(tx, requestId);
+  await bookings.onClosed(tx, requestId, reason, actorId);
 }
 
 export async function onRequesterSigned(tx: HookTx, requestId: string, revisionId: string): Promise<void> {

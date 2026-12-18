@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { PDFDocument } from "@cantoo/pdf-lib";
 import { and, asc, eq, inArray, min, sql } from "drizzle-orm";
 
+import { onEnvelopeCancelled, onEnvelopeCompleted } from "@/modules/assets/assets.hooks";
 import type { AuditActor } from "@/modules/audit/audit.service";
 import { notifyUsers as notifyAndMail } from "@/modules/notifications/notifications.service";
 import type { SignMode } from "@/modules/signatures/signatures.contract";
@@ -239,6 +240,7 @@ export async function signEnvelopeStep(
         .where(eq(signingEnvelopes.id, envelope.id));
       if (finished) {
         await logEvent(tx, envelope.id, actor.id, "COMPLETED", { version: nextVersion, sha256: result.sha256 });
+        await onEnvelopeCompleted(tx, envelope.id, actor.id);
         const auditKey = await saveFile(await buildAuditReport(tx, envelope.id));
         await tx.update(signingEnvelopes).set({ auditStorageKey: auditKey }).where(eq(signingEnvelopes.id, envelope.id));
         const signers = await tx
@@ -319,6 +321,7 @@ export async function cancelEnvelope(actor: AuditActor, envelopeId: string) {
       .set({ status: "WAITING" })
       .where(and(eq(signingEnvelopeSigners.envelopeId, envelopeId), eq(signingEnvelopeSigners.status, "PENDING")));
     await logEvent(tx, envelopeId, actor.id, "CANCELLED");
+    await onEnvelopeCancelled(tx, envelopeId);
   });
 }
 
