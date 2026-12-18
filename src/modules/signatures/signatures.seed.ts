@@ -29,7 +29,7 @@ export const DEMO_SIGNERS = [
 ];
 
 const DEMO_TITLES: Record<string, { title: string; isDeputy?: boolean }> = {
-  "ceo@omniflow.local": { title: "Giám đốc" },
+  "ceo@omniflow.local": { title: "Tổng giám đốc" },
   "cfo@omniflow.local": { title: "Phó Giám đốc", isDeputy: true },
   "truongphong.it@omniflow.local": { title: "Trưởng phòng Công nghệ thông tin" },
   "phophong.it@omniflow.local": { title: "Phó Trưởng phòng Công nghệ thông tin", isDeputy: true },
@@ -48,7 +48,7 @@ async function seedDemoAuthorizations() {
   const [ceo, cfo, lead, deputy, clerk] = await Promise.all(
     ["ceo", "cfo", "truongphong.it", "phophong.it", "vanthu"].map((name) => idOf(`${name}@omniflow.local`)),
   );
-  if (ceo && !(await currentLegalRepresentative())) await setLegalRepresentative(SYSTEM_ACTOR, ceo, "Giám đốc");
+  if (ceo && !(await currentLegalRepresentative())) await setLegalRepresentative(SYSTEM_ACTOR, ceo, "Tổng giám đốc");
   const validFrom = new Date(Date.now() - 86_400_000);
   const validTo = new Date(Date.now() + 365 * 86_400_000);
   const grants = [

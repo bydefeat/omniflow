@@ -299,7 +299,7 @@ export function OutgoingDetailView({ detail, me, registers, people }: Props) {
               {detail.reviewerName ?? "—"}
               {doc.contentInitialedAt && ` (ký nháy ${formatDateTime(doc.contentInitialedAt)})`}
             </Descriptions.Item>
-            <Descriptions.Item label="Thể thức">{doc.formatInitialedAt ? `Văn thư ký nháy ${formatDateTime(doc.formatInitialedAt)}` : "Chưa kiểm tra"}</Descriptions.Item>
+            <Descriptions.Item label="Thể thức">{doc.formatInitialedAt ? `Văn thư ký nháy ${formatDateTime(doc.formatInitialedAt)}` : ["SIGNED", "ISSUED"].includes(doc.status) ? "Không qua bước ký nháy thể thức" : "Chưa kiểm tra"}</Descriptions.Item>
             <Descriptions.Item label="Người ký">
               {`${SIGN_MODE_META[doc.signMode].prefix ? `${SIGN_MODE_META[doc.signMode].prefix} ${doc.authorityTitle} – ` : ""}${doc.signerTitle} ${detail.signerName}`}
               {doc.signedAt && ` (ký ${formatDateTime(doc.signedAt)})`}
