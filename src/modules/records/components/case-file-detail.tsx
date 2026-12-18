@@ -8,12 +8,13 @@ import { useState } from "react";
 import { PageHeader } from "@/shared/components/ui/page-header";
 import { formatDate, formatDateTime } from "@/shared/libs/format.lib";
 
-import { addCaseItem, archiveCaseFile, closeCaseFile, removeCaseItem, reopenCaseFile } from "../records.action";
-import { CASE_FILE_STATUS_META, type CaseItemKind, ITEM_KIND_META } from "../records.constant";
+import { addCaseItem, archiveCaseFile, cancelArchiveTransfer, closeCaseFile, removeCaseItem, reopenCaseFile } from "../records.action";
+import { ARCHIVE_TRANSFER_STATUS_META, CASE_FILE_STATUS_META, type CaseItemKind, DESTRUCTION_STATUS_META, ITEM_KIND_META } from "../records.constant";
 import type { AttachableDocuments, CaseFileDetail } from "../records.query";
 import { archiveDeadline, sheetRanges } from "../records.service";
 
 type Props = {
+  viewerId: string;
   detail: CaseFileDetail;
   attachable: AttachableDocuments | null;
   clerk: boolean;
@@ -22,13 +23,15 @@ type Props = {
 
 type AddValues = { kind: CaseItemKind; targetId: string; pages?: number | null };
 
-export function CaseFileDetailView({ detail, attachable, clerk, canReopen }: Props) {
+export function CaseFileDetailView({ viewerId, detail, attachable, clerk, canReopen }: Props) {
   const router = useRouter();
   const { message } = App.useApp();
   const [form] = Form.useForm<AddValues>();
   const [busy, setBusy] = useState(false);
   const kind = Form.useWatch("kind", form) ?? "OUTGOING";
-  const { file } = detail;
+  const { file, transfer, destruction } = detail;
+  const transferPending = transfer?.status === "SIGNING";
+  const destroyed = file.status === "DESTROYED";
   const sheets = sheetRanges(detail.items.map((i) => i.pages));
 
   async function run(action: () => Promise<readonly [unknown, { message: string } | null]>, success: string) {
@@ -61,13 +64,30 @@ export function CaseFileDetailView({ detail, attachable, clerk, canReopen }: Pro
                 <Button loading={busy}>Kết thúc hồ sơ</Button>
               </Popconfirm>
             )}
-            {file.status === "CLOSED" && canReopen && (
+            {transferPending && transfer.envelopeId && (
+              <Link href={`/workspace/signing/${transfer.envelopeId}`}>
+                <Button type="primary">Xem & ký biên bản giao nhận</Button>
+              </Link>
+            )}
+            {transferPending && transfer.createdById === viewerId && (
+              <Popconfirm title="Hủy biên bản giao nhận?" okText="Hủy biên bản" cancelText="Không" onConfirm={() => run(() => cancelArchiveTransfer({ transferId: transfer.id }), "Đã hủy biên bản giao nhận")}>
+                <Button danger loading={busy}>
+                  Hủy giao nhận
+                </Button>
+              </Popconfirm>
+            )}
+            {file.status === "CLOSED" && canReopen && !transferPending && (
               <Button loading={busy} onClick={() => run(() => reopenCaseFile({ caseFileId: file.id }), "Đã mở lại hồ sơ")}>
                 Mở lại
               </Button>
             )}
-            {file.status === "CLOSED" && clerk && (
-              <Popconfirm title="Xác nhận tiếp nhận hồ sơ vào Lưu trữ cơ quan?" okText="Nộp lưu" cancelText="Không" onConfirm={() => run(() => archiveCaseFile({ caseFileId: file.id }), "Đã nộp lưu hồ sơ")}>
+            {file.status === "CLOSED" && clerk && !transferPending && (
+              <Popconfirm
+                title="Lập Biên bản giao nhận hồ sơ, tài liệu kèm Mục lục hồ sơ và gửi hai bên ký số?"
+                okText="Lập biên bản"
+                cancelText="Không"
+                onConfirm={() => run(() => archiveCaseFile({ caseFileId: file.id }), "Đã lập biên bản giao nhận, chờ hai bên ký")}
+              >
                 <Button type="primary" loading={busy}>
                   Nộp lưu
                 </Button>
@@ -95,8 +115,27 @@ export function CaseFileDetailView({ detail, attachable, clerk, canReopen }: Pro
                 {formatDateTime(file.archivedAt)} · {detail.archivedByName} tiếp nhận
               </Descriptions.Item>
             )}
+            {transfer?.code && (
+              <Descriptions.Item label="Biên bản giao nhận">
+                {transfer.code} · <Tag color={ARCHIVE_TRANSFER_STATUS_META[transfer.status!].color}>{ARCHIVE_TRANSFER_STATUS_META[transfer.status!].label}</Tag>
+                {transfer.envelopeId && !transferPending && <Link href={`/workspace/signing/${transfer.envelopeId}`}>Xem biên bản</Link>}
+              </Descriptions.Item>
+            )}
+            {destruction?.code && (
+              <Descriptions.Item label="Xét hủy">
+                {destruction.code} · <Tag color={DESTRUCTION_STATUS_META[destruction.status!].color}>{DESTRUCTION_STATUS_META[destruction.status!].label}</Tag>
+              </Descriptions.Item>
+            )}
             {file.note && <Descriptions.Item label="Ghi chú">{file.note}</Descriptions.Item>}
           </Descriptions>
+          {destroyed && destruction && (
+            <Alert
+              className="mt-4"
+              type="error"
+              showIcon
+              title={`Tài liệu của hồ sơ đã bị tiêu hủy ngày ${formatDate(destruction.destroyedOn)} theo Quyết định số ${destruction.decisionNumber} ngày ${formatDate(destruction.decisionDate)}. Chỉ còn lưu thông tin mô tả hồ sơ.`}
+            />
+          )}
           {file.status === "CLOSED" && file.closedAt && (
             <Alert
               className="mt-4"
@@ -133,7 +172,7 @@ export function CaseFileDetailView({ detail, attachable, clerk, canReopen }: Pro
             </Form>
           </Card>
         )}
-        <Card title={`Văn bản trong hồ sơ (${detail.items.length})`}>
+        <Card title={`Văn bản trong hồ sơ (${detail.items.length})`} extra={destroyed && <Tag>Đã tiêu hủy</Tag>}>
           <Table
             rowKey="id"
             size="small"
@@ -148,7 +187,12 @@ export function CaseFileDetailView({ detail, attachable, clerk, canReopen }: Pro
                 width: 120,
                 render: (k: CaseItemKind) => <Tag color={ITEM_KIND_META[k].color}>{ITEM_KIND_META[k].label}</Tag>,
               },
-              { title: "Số, ký hiệu", dataIndex: "symbol", width: 150, render: (s: string, row) => <Link href={row.href}>{s || "—"}</Link> },
+              {
+                title: "Số, ký hiệu",
+                dataIndex: "symbol",
+                width: 150,
+                render: (s: string, row) => (destroyed ? <span className="text-gray-500 line-through">{s || "—"}</span> : <Link href={row.href}>{s || "—"}</Link>),
+              },
               { title: "Ngày", dataIndex: "date", width: 110, render: (d: Date | string | null) => formatDate(d) },
               { title: "Trích yếu nội dung", dataIndex: "summary" },
               { title: "Tác giả", dataIndex: "author", width: 180, render: (a: string | null) => a ?? "Công ty" },

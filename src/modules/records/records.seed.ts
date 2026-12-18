@@ -3,12 +3,48 @@ import { and, eq } from "drizzle-orm";
 import { departments } from "@/modules/departments/departments.schema";
 import { documentRegisters, incomingDocuments } from "@/modules/documents/documents.schema";
 import { takeNextNumber, vietnamToday, vietnamYear } from "@/modules/documents/documents.service";
+import { seedSignatures } from "@/modules/signatures/signatures.seed";
 import { user } from "@/modules/users/users.schema";
 import { db } from "@/shared/libs/db.lib";
 
 import { caseFileItems, caseFiles } from "./records.schema";
 
+async function seedExpiredArchive() {
+  const [existing] = await db.select({ id: caseFiles.id }).from(caseFiles).where(and(eq(caseFiles.year, 2014), eq(caseFiles.code, "03.HC")));
+  if (existing) return;
+  const [clerk] = await db.select({ id: user.id }).from(user).where(eq(user.email, "vanthu@omniflow.local"));
+  const [office] = await db.select({ id: user.id, departmentId: user.departmentId }).from(user).where(eq(user.email, "hanhchinh@omniflow.local"));
+  if (!clerk || !office) return;
+  const archived = (year: number, code: string, title: string, retention: string) => ({
+    code,
+    title,
+    year,
+    retention,
+    ownerDepartmentId: office.departmentId,
+    keeperId: office.id,
+    createdById: clerk.id,
+    status: "ARCHIVED" as const,
+    closedAt: new Date(`${year}-12-20T03:00:00Z`),
+    closedById: office.id,
+    archivedAt: new Date(`${year + 1}-06-01T03:00:00Z`),
+    archivedById: clerk.id,
+  });
+  await db.insert(caseFiles).values([
+    archived(2014, "03.HC", "Hồ sơ hợp đồng dịch vụ vệ sinh văn phòng năm 2014", "10 năm"),
+    archived(2014, "04.HC", "Hồ sơ mua sắm văn phòng phẩm năm 2014", "5 năm"),
+    archived(2014, "01.HC", "Hồ sơ Điều lệ và đăng ký doanh nghiệp năm 2014", "Vĩnh viễn"),
+    archived(2019, "05.HC", "Hồ sơ đặt vé, phòng nghỉ công tác năm 2019", "5 năm"),
+  ]);
+  console.info("  + hồ sơ lưu trữ cũ để xét hủy");
+}
+
 export async function seedRecords(input: { requestIds: string[] }) {
+  await seedSignatures(["vanthu@omniflow.local", "hanhchinh@omniflow.local"]);
+  await seedCaseFiles(input);
+  await seedExpiredArchive();
+}
+
+async function seedCaseFiles(input: { requestIds: string[] }) {
   const [existing] = await db.select({ id: caseFiles.id }).from(caseFiles).limit(1);
   if (existing) return;
   const year = vietnamYear();

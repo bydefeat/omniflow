@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { listDocumentPeople } from "@/modules/documents/documents.query";
 import { vietnamYear } from "@/modules/documents/documents.service";
 import { CaseFileList } from "@/modules/records/components/case-file-list";
-import { listCaseFileYears, listCaseFiles, overdueArchiveCount, recordsAccess } from "@/modules/records/records.query";
+import { isRecordsDirector, listCaseFileYears, listCaseFiles, overdueArchiveCount, recordsAccess } from "@/modules/records/records.query";
 import { requireSession } from "@/shared/libs/session.lib";
 
 export const metadata: Metadata = { title: "Hồ sơ lưu trữ" };
@@ -27,6 +27,7 @@ export default async function RecordsPage({ searchParams }: PageProps<"/workspac
       rows={rows}
       canCreate={access.canCreate}
       clerk={access.clerk}
+      canDestroy={access.clerk || isRecordsDirector(user.role)}
       overdue={overdue}
       departments={departments}
       people={directory?.people ?? []}

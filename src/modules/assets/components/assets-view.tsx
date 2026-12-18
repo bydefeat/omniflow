@@ -11,7 +11,10 @@ import { formatVnd } from "@/shared/libs/money.lib";
 
 import { cancelHandover, createHandover } from "../assets.action";
 import { ASSET_CLASS_META, ASSET_STATUS_META, HANDOVER_STATUS_META } from "../assets.constant";
-import type { AssetRow, HandoverRow, IntakeCandidate } from "../assets.query";
+import type { AssetRow, DepreciationLineRow, DepreciationRunRow, DisposalRow, HandoverRow, IntakeCandidate, InventoryRow } from "../assets.query";
+import { DepreciationPanel } from "./depreciation-panel";
+import { DisposalPanel } from "./disposal-panel";
+import { InventoryPanel } from "./inventory-panel";
 
 type Person = { id: string; name: string; title: string; departmentName: string };
 
@@ -25,11 +28,33 @@ type Props = {
   handovers: HandoverRow[];
   intake: IntakeCandidate[];
   people: Person[];
+  director: boolean;
+  today: string;
+  departments: { id: string; name: string }[];
+  depreciation: { period: string; runs: DepreciationRunRow[]; lines: DepreciationLineRow[]; canPost: boolean } | null;
+  inventories: InventoryRow[];
+  disposals: DisposalRow[];
 };
 
 type HandoverValues = { toUserId: string; reason: string; conditions: Record<string, string> };
 
-export function AssetsView({ tab, viewerId, manager, scopeLabel, mine, all, handovers, intake, people }: Props) {
+export function AssetsView({
+  tab,
+  viewerId,
+  manager,
+  scopeLabel,
+  mine,
+  all,
+  handovers,
+  intake,
+  people,
+  director,
+  today,
+  departments,
+  depreciation,
+  inventories,
+  disposals,
+}: Props) {
   const router = useRouter();
   const { message } = App.useApp();
   const [form] = Form.useForm<HandoverValues>();
@@ -262,6 +287,21 @@ export function AssetsView({ tab, viewerId, manager, scopeLabel, mine, all, hand
                       <Table rowKey="itemId" size="small" dataSource={intake} columns={intakeColumns} pagination={false} scroll={{ x: 900 }} />
                     </Card>
                   ),
+                },
+                ...(depreciation ? [{ key: "depreciation", label: "Khấu hao", children: <DepreciationPanel {...depreciation} /> }] : []),
+                {
+                  key: "inventories",
+                  label: "Kiểm kê",
+                  children: <InventoryPanel rows={inventories} people={people} departments={departments} today={today} />,
+                },
+              ]
+            : []),
+          ...(manager || director
+            ? [
+                {
+                  key: "disposals",
+                  label: `Thanh lý (${disposals.filter((d) => d.status === "SIGNED").length} chờ quyết định)`,
+                  children: <DisposalPanel rows={disposals} viewerId={viewerId} director={director} today={today} />,
                 },
               ]
             : []),

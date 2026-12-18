@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, App, Button, Card, Form, Input, Modal, Select, Table, Tag } from "antd";
+import { Alert, App, Button, Card, Form, Input, Modal, Popconfirm, Select, Table, Tag } from "antd";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -8,7 +8,7 @@ import { useState } from "react";
 import { PageHeader } from "@/shared/components/ui/page-header";
 import { formatDate } from "@/shared/libs/format.lib";
 
-import { createCaseFile } from "../records.action";
+import { createArchiveTransfer, createCaseFile } from "../records.action";
 import { CASE_FILE_STATUS_META, RETENTION_OPTIONS } from "../records.constant";
 import type { CaseFileRow } from "../records.query";
 import { archiveOverdue } from "../records.service";
@@ -20,17 +20,20 @@ type Props = {
   rows: CaseFileRow[];
   canCreate: boolean;
   clerk: boolean;
+  canDestroy: boolean;
   overdue: number;
   departments: { id: string; name: string }[];
   people: { id: string; name: string; departmentName: string }[];
 };
 
-export function CaseFileList({ year, years, rows, canCreate, clerk, overdue, departments, people }: Props) {
+export function CaseFileList({ year, years, rows, canCreate, clerk, canDestroy, overdue, departments, people }: Props) {
   const router = useRouter();
   const { message } = App.useApp();
   const [form] = Form.useForm<CaseFileInput>();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [selected, setSelected] = useState<CaseFileRow[]>([]);
+  const selectedDepartments = new Set(selected.map((r) => r.departmentId));
   const yearOptions = [...new Set([year, new Date().getFullYear(), ...years])].sort((a, b) => b - a);
 
   async function submit(values: CaseFileInput) {
@@ -41,6 +44,16 @@ export function CaseFileList({ year, years, rows, canCreate, clerk, overdue, dep
     message.success("Đã lập hồ sơ");
     setOpen(false);
     router.push(`/workspace/records/${created.id}`);
+  }
+
+  async function transfer() {
+    setBusy(true);
+    const [created, error] = await createArchiveTransfer({ caseFileIds: selected.map((r) => r.id) });
+    setBusy(false);
+    if (error) return message.error(error.message);
+    message.success(`Đã lập biên bản giao nhận ${created.code}, chờ hai bên ký`);
+    setSelected([]);
+    router.push(`/workspace/signing/${created.envelopeId}`);
   }
 
   return (
@@ -59,6 +72,11 @@ export function CaseFileList({ year, years, rows, canCreate, clerk, overdue, dep
             <a href={`/api/records/catalog?year=${year}`} target="_blank" rel="noreferrer">
               <Button>In danh mục</Button>
             </a>
+            {canDestroy && (
+              <Link href="/workspace/records/destructions">
+                <Button>Hồ sơ hết hạn, tiêu hủy</Button>
+              </Link>
+            )}
             {canCreate && (
               <Button
                 type="primary"
@@ -82,13 +100,41 @@ export function CaseFileList({ year, years, rows, canCreate, clerk, overdue, dep
           title={`${overdue} hồ sơ đã kết thúc quá 01 năm nhưng chưa nộp lưu vào Lưu trữ cơ quan`}
         />
       )}
-      <Card>
+      <Card
+        extra={
+          clerk && (
+            <span className="flex items-center gap-2">
+              {selectedDepartments.size > 1 && <span className="text-xs text-red-500">Chọn hồ sơ của cùng một đơn vị</span>}
+              <Popconfirm
+                title="Lập Biên bản giao nhận hồ sơ, tài liệu kèm Mục lục hồ sơ và gửi hai bên ký số?"
+                okText="Lập biên bản"
+                cancelText="Không"
+                onConfirm={transfer}
+                disabled={selected.length === 0 || selectedDepartments.size > 1}
+              >
+                <Button loading={busy} disabled={selected.length === 0 || selectedDepartments.size > 1}>
+                  Lập biên bản giao nhận ({selected.length})
+                </Button>
+              </Popconfirm>
+            </span>
+          )
+        }
+      >
         <Table
           rowKey="id"
           size="small"
           dataSource={rows}
           pagination={false}
           scroll={{ x: 1000 }}
+          rowSelection={
+            clerk
+              ? {
+                  selectedRowKeys: selected.map((r) => r.id),
+                  getCheckboxProps: (row) => ({ disabled: row.status !== "CLOSED" || Boolean(row.archiveTransferId) || row.itemCount === 0 }),
+                  onChange: (_, picked) => setSelected(picked),
+                }
+              : undefined
+          }
           columns={[
             { title: "Số, ký hiệu", dataIndex: "code", width: 110, render: (code: string, row) => <Link href={`/workspace/records/${row.id}`}>{code}</Link> },
             { title: "Tiêu đề hồ sơ", dataIndex: "title" },
@@ -111,6 +157,7 @@ export function CaseFileList({ year, years, rows, canCreate, clerk, overdue, dep
                 <div>
                   <Tag color={CASE_FILE_STATUS_META[row.status].color}>{CASE_FILE_STATUS_META[row.status].label}</Tag>
                   {row.status === "ARCHIVED" && <div className="text-xs text-gray-500">ngày {formatDate(row.archivedAt)}</div>}
+                  {row.status === "CLOSED" && row.archiveTransferId && <Tag color="processing">Chờ ký giao nhận</Tag>}
                   {row.status === "CLOSED" && archiveOverdue(row.closedAt ? new Date(row.closedAt) : null) && (
                     <Tag color="error">Quá hạn nộp lưu</Tag>
                   )}

@@ -17,6 +17,7 @@ export default async function CaseFilePage({ params }: PageProps<"/workspace/rec
   const attachable = detail.file.status === "OPEN" ? await attachableDocuments(access, detail.file.ownerDepartmentId) : null;
   return (
     <CaseFileDetailView
+      viewerId={user.id}
       detail={detail}
       attachable={attachable}
       clerk={access.clerk}

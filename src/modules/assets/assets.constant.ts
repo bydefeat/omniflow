@@ -32,6 +32,8 @@ export const ASSET_EVENT_LABELS = {
   RECORDED: "Ghi tăng tài sản",
   HANDED_OVER: "Bàn giao",
   STATUS_CHANGED: "Đổi trạng thái",
+  COUNTED: "Kiểm kê",
+  DISPOSED: "Thanh lý",
 } as const;
 
 export const HANDOVER_STATUS_META = {
@@ -41,3 +43,36 @@ export const HANDOVER_STATUS_META = {
 } as const;
 
 export const ASSET_BUY_TYPE = "ASSET_BUY";
+
+export const TOOL_MAX_ALLOCATION_MONTHS = 36;
+
+export const DIRECTOR_ROLES = ["ceo", "admin"] as const;
+
+export const DEPRECIATION_STATUS_META = {
+  DRAFT: { label: "Bản nháp", color: "processing" },
+  POSTED: { label: "Đã khóa sổ", color: "success" },
+} as const;
+
+export const INVENTORY_STATUS_META = {
+  COUNTING: { label: "Đang kiểm kê", color: "processing" },
+  SIGNING: { label: "Chờ hội đồng ký", color: "warning" },
+  COMPLETED: { label: "Đã hoàn tất", color: "success" },
+  CANCELLED: { label: "Đã hủy", color: "default" },
+} as const;
+
+export const COUNT_RESULT_META = {
+  FOUND: { label: "Có, dùng tốt", color: "success" },
+  DAMAGED: { label: "Có, hư hỏng", color: "warning" },
+  MISSING: { label: "Không thấy", color: "error" },
+} as const;
+
+export type CountResult = keyof typeof COUNT_RESULT_META;
+
+export const DISPOSAL_STATUS_META = {
+  SIGNING: { label: "Hội đồng đang ký biên bản", color: "processing" },
+  SIGNED: { label: "Chờ quyết định", color: "warning" },
+  COMPLETED: { label: "Đã thanh lý", color: "success" },
+  CANCELLED: { label: "Đã hủy", color: "default" },
+} as const;
+
+export const DISPOSAL_METHODS = ["Bán thanh lý", "Hủy bỏ, phá dỡ", "Điều chuyển không thu tiền", "Khác"] as const;

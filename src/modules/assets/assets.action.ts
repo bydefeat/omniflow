@@ -1,22 +1,57 @@
 "use server";
 
-import { and, eq, inArray, isNull, like, sql } from "drizzle-orm";
+import { and, eq, gt, gte, inArray, isNull, like, ne, sql } from "drizzle-orm";
 
 import { departments } from "@/modules/departments/departments.schema";
-import { getOrganization, titleForRoles, vietnamYear } from "@/modules/documents/documents.service";
+import { getOrganization, titleForRoles, vietnamToday, vietnamYear } from "@/modules/documents/documents.service";
 import { requestTypes } from "@/modules/request-types/request-types.schema";
 import { requestItems, requests } from "@/modules/requests/requests.schema";
 import { cancelEnvelope, createEnvelope } from "@/modules/signing/signing.service";
 import { user } from "@/modules/users/users.schema";
 import { ActionError, authedProcedure } from "@/shared/libs/action.lib";
+import { PG_ERRORS, pgErrorCode } from "@/shared/libs/db-error.lib";
+import { formatVnd } from "@/shared/libs/money.lib";
 import { db } from "@/shared/libs/db.lib";
+import { parseRoles } from "@/shared/libs/role.lib";
 
-import { ASSET_BUY_TYPE } from "./assets.constant";
-import { renderHandoverPdf } from "./assets.pdf";
-import { isAssetManager } from "./assets.query";
-import { assetEvents, assetHandoverItems, assetHandovers, assets } from "./assets.schema";
-import { classifyAsset, formatAssetCode, formatHandoverCode, nextSequence, unitsAvailable } from "./assets.service";
-import { assetStatusInput, handoverIdInput, handoverInput, recordAssetsInput } from "./assets.validation";
+import { ASSET_BUY_TYPE, ASSET_STATUS_META, COUNT_RESULT_META, DIRECTOR_ROLES } from "./assets.constant";
+import { renderDisposalPdf, renderHandoverPdf, renderInventoryPdf } from "./assets.pdf";
+import { canPostDepreciation, depreciableOf, isAssetManager } from "./assets.query";
+import {
+  assetDepreciationLines,
+  assetDepreciationRuns,
+  assetDisposals,
+  assetEvents,
+  assetHandoverItems,
+  assetHandovers,
+  assetInventories,
+  assetInventoryLines,
+  assets,
+} from "./assets.schema";
+import {
+  classifyAsset,
+  countDiscrepancy,
+  depreciationFor,
+  formatAssetCode,
+  formatHandoverCode,
+  formatSequenceCode,
+  nextSequence,
+  residualAt,
+  unitsAvailable,
+} from "./assets.service";
+import {
+  assetStatusInput,
+  disposalDecisionInput,
+  disposalIdInput,
+  disposalInput,
+  handoverIdInput,
+  handoverInput,
+  inventoryIdInput,
+  inventoryInput,
+  inventoryLineInput,
+  periodInput,
+  recordAssetsInput,
+} from "./assets.validation";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Ctx = { user: { id: string; name: string; email: string; role?: string | null } };
@@ -128,6 +163,7 @@ export const createHandover = authedProcedure
     if (rows.length !== assetIds.length) throw new ActionError("NOT_FOUND", "Không tìm thấy tài sản");
     if (rows.some((a) => a.status === "DISPOSED")) throw new ActionError("CONFLICT", "Không bàn giao tài sản đã thanh lý");
     if (rows.some((a) => a.pendingHandoverId)) throw new ActionError("CONFLICT", "Có tài sản đang trong một biên bản bàn giao chưa ký xong");
+    await assertNoOpenDisposal(assetIds);
     const giverIds = [...new Set(rows.map((a) => a.holderUserId ?? ctx.user.id))];
     if (giverIds.length > 1) throw new ActionError("UNPROCESSABLE_CONTENT", "Các tài sản trong một biên bản phải cùng một người giao");
     const fromUserId = giverIds[0];
@@ -222,10 +258,18 @@ export const changeAssetStatus = authedProcedure
       if (asset.pendingHandoverId) throw new ActionError("CONFLICT", "Tài sản đang trong biên bản bàn giao chưa ký xong");
       if (asset.status === "DISPOSED") throw new ActionError("CONFLICT", "Tài sản đã thanh lý");
       if (asset.status === input.status) throw new ActionError("CONFLICT", "Tài sản đã ở trạng thái này");
+      if (input.status === "DISPOSED" && asset.assetClass === "FIXED_ASSET") {
+        throw new ActionError("PRECONDITION_FAILED", "TSCĐ phải thanh lý qua Ban thanh lý và quyết định của Tổng giám đốc");
+      }
+      await assertNoOpenDisposal([asset.id], tx);
       const releaseHolder = input.status !== "BROKEN";
       await tx
         .update(assets)
-        .set({ status: input.status, ...(releaseHolder ? { holderUserId: null } : {}) })
+        .set({
+          status: input.status,
+          ...(releaseHolder ? { holderUserId: null } : {}),
+          ...(input.status === "DISPOSED" ? { disposedAt: vietnamToday() } : {}),
+        })
         .where(eq(assets.id, asset.id));
       await tx.insert(assetEvents).values({
         assetId: asset.id,
@@ -234,5 +278,373 @@ export const changeAssetStatus = authedProcedure
         actorId: ctx.user.id,
         note: `${asset.status} → ${input.status}: ${input.note}`,
       });
+    });
+  });
+
+async function assertNoOpenDisposal(assetIds: string[], executor: Tx | typeof db = db) {
+  const [open] = await executor
+    .select({ code: assetDisposals.code })
+    .from(assetDisposals)
+    .where(and(inArray(assetDisposals.assetId, assetIds), inArray(assetDisposals.status, ["SIGNING", "SIGNED"])))
+    .limit(1);
+  if (open) throw new ActionError("CONFLICT", `Tài sản đang trong hồ sơ thanh lý ${open.code}`);
+}
+
+async function lockedRun(tx: Tx, period: string) {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`depreciation:${period}`}))`);
+  const [run] = await tx.select().from(assetDepreciationRuns).where(eq(assetDepreciationRuns.period, period)).for("update");
+  return run;
+}
+
+export const runDepreciation = authedProcedure
+  .createServerAction()
+  .input(periodInput)
+  .handler(async ({ input, ctx }) => {
+    requireManager(ctx);
+    if (input.period > vietnamToday().slice(0, 7)) throw new ActionError("UNPROCESSABLE_CONTENT", "Chưa đến kỳ khấu hao này");
+    return db.transaction(async (tx) => {
+      const existing = await lockedRun(tx, input.period);
+      if (existing?.status === "POSTED") throw new ActionError("CONFLICT", `Kỳ ${input.period} đã khóa sổ, không tính lại được`);
+      const rows = await tx.select().from(assets);
+      const lines = rows
+        .map((asset) => ({ assetId: asset.id, ...depreciationFor(depreciableOf(asset), input.period) }))
+        .filter((line) => line.amount > 0n);
+      const total = lines.reduce((sum, line) => sum + line.amount, 0n);
+      const [run] = existing
+        ? await tx
+            .update(assetDepreciationRuns)
+            .set({ totalAmount: total.toString(), assetCount: lines.length, createdById: ctx.user.id })
+            .where(eq(assetDepreciationRuns.id, existing.id))
+            .returning({ id: assetDepreciationRuns.id })
+        : await tx
+            .insert(assetDepreciationRuns)
+            .values({ period: input.period, totalAmount: total.toString(), assetCount: lines.length, createdById: ctx.user.id })
+            .returning({ id: assetDepreciationRuns.id });
+      await tx.delete(assetDepreciationLines).where(eq(assetDepreciationLines.runId, run.id));
+      if (lines.length) {
+        await tx.insert(assetDepreciationLines).values(
+          lines.map((line) => ({
+            runId: run.id,
+            assetId: line.assetId,
+            amount: line.amount.toString(),
+            accumulated: line.accumulated.toString(),
+            remaining: line.remaining.toString(),
+          })),
+        );
+      }
+      return { period: input.period, total: total.toString(), count: lines.length };
+    });
+  });
+
+export const postDepreciation = authedProcedure
+  .createServerAction()
+  .input(periodInput)
+  .handler(async ({ input, ctx }) => {
+    if (!canPostDepreciation(ctx.user.role)) throw new ActionError("FORBIDDEN", "Chỉ kế toán được khóa sổ khấu hao");
+    await db.transaction(async (tx) => {
+      const run = await lockedRun(tx, input.period);
+      if (!run) throw new ActionError("NOT_FOUND", "Chưa tính khấu hao kỳ này");
+      if (run.status === "POSTED") throw new ActionError("CONFLICT", "Kỳ này đã khóa sổ");
+      await tx
+        .update(assetDepreciationRuns)
+        .set({ status: "POSTED", postedAt: new Date(), postedById: ctx.user.id })
+        .where(eq(assetDepreciationRuns.id, run.id));
+    });
+  });
+
+async function councilMembers(ids: string[]) {
+  const rows = await db
+    .select({ id: user.id, name: user.name, role: user.role, banned: user.banned })
+    .from(user)
+    .where(inArray(user.id, ids));
+  if (rows.length !== ids.length || rows.some((r) => r.banned)) {
+    throw new ActionError("UNPROCESSABLE_CONTENT", "Có thành viên hội đồng không tồn tại hoặc đã bị khóa");
+  }
+  return ids.map((id) => {
+    const row = rows.find((r) => r.id === id)!;
+    return { id, name: row.name, title: titleForRoles(row.role) };
+  });
+}
+
+const councilSigners = (members: { id: string }[], prefix: string) =>
+  members.map((m, i) => ({ userId: m.id, stepOrder: i + 1, mode: "DIRECT" as const, title: `${prefix} - ${i === 0 ? "Trưởng ban" : "Thành viên"}` }));
+
+async function nextCode(sequence: string, prefix: string) {
+  const [{ n }] = await db.execute<{ n: number }>(sql`select nextval(${sequence}::regclass)::int as n`);
+  return formatSequenceCode(prefix, vietnamYear(), n);
+}
+
+export const createInventory = authedProcedure
+  .createServerAction()
+  .input(inventoryInput)
+  .handler(async ({ input, ctx }) => {
+    requireManager(ctx);
+    if (input.countDate > vietnamToday()) throw new ActionError("UNPROCESSABLE_CONTENT", "Ngày kiểm kê không được ở tương lai");
+    await councilMembers(input.councilIds);
+    const rows = await db
+      .select()
+      .from(assets)
+      .where(and(ne(assets.status, "DISPOSED"), input.departmentId ? eq(assets.departmentId, input.departmentId) : undefined));
+    if (rows.length === 0) throw new ActionError("PRECONDITION_FAILED", "Không có tài sản nào trong phạm vi kiểm kê");
+    const code = await nextCode("asset_inventory_seq", "KK");
+    return db.transaction(async (tx) => {
+      const [inventory] = await tx
+        .insert(assetInventories)
+        .values({ code, title: input.title, countDate: input.countDate, departmentId: input.departmentId, councilIds: input.councilIds, createdById: ctx.user.id })
+        .returning({ id: assetInventories.id });
+      await tx.insert(assetInventoryLines).values(
+        rows.map((asset) => ({
+          inventoryId: inventory.id,
+          assetId: asset.id,
+          bookStatus: asset.status,
+          bookHolderId: asset.holderUserId,
+          bookValue: depreciationFor(depreciableOf(asset), input.countDate.slice(0, 7)).remaining.toString(),
+        })),
+      );
+      return { id: inventory.id, code };
+    });
+  });
+
+async function loadInventory(ctx: Ctx, inventoryId: string) {
+  const [inventory] = await db.select().from(assetInventories).where(eq(assetInventories.id, inventoryId));
+  if (!inventory) throw new ActionError("NOT_FOUND", "Không tìm thấy phiên kiểm kê");
+  if (!isAssetManager(ctx.user.role) && !inventory.councilIds.includes(ctx.user.id)) {
+    throw new ActionError("FORBIDDEN", "Chỉ Ban kiểm kê hoặc bộ phận quản lý tài sản được ghi kết quả");
+  }
+  return inventory;
+}
+
+export const recordCountLine = authedProcedure
+  .createServerAction()
+  .input(inventoryLineInput)
+  .handler(async ({ input, ctx }) => {
+    const inventory = await loadInventory(ctx, input.inventoryId);
+    if (inventory.status !== "COUNTING") throw new ActionError("CONFLICT", "Phiên kiểm kê đã chốt, không sửa kết quả được");
+    const updated = await db
+      .update(assetInventoryLines)
+      .set({ result: input.result, condition: input.condition, note: input.note })
+      .where(
+        and(
+          eq(assetInventoryLines.inventoryId, inventory.id),
+          eq(assetInventoryLines.assetId, input.assetId),
+          sql`exists (select 1 from ${assetInventories} where ${assetInventories.id} = ${inventory.id} and ${assetInventories.status} = 'COUNTING')`,
+        ),
+      )
+      .returning({ assetId: assetInventoryLines.assetId });
+    if (updated.length === 0) throw new ActionError("NOT_FOUND", "Tài sản không thuộc phiên kiểm kê đang mở");
+  });
+
+export const submitInventory = authedProcedure
+  .createServerAction()
+  .input(inventoryIdInput)
+  .handler(async ({ input, ctx }) => {
+    requireManager(ctx);
+    const inventory = await loadInventory(ctx, input.inventoryId);
+    if (inventory.status !== "COUNTING") throw new ActionError("CONFLICT", "Phiên kiểm kê không còn ở bước ghi kết quả");
+    const lines = await db
+      .select({ line: assetInventoryLines, code: assets.code, name: assets.name, cost: assets.cost, holder: user.name, department: departments.name })
+      .from(assetInventoryLines)
+      .innerJoin(assets, eq(assets.id, assetInventoryLines.assetId))
+      .leftJoin(user, eq(user.id, assetInventoryLines.bookHolderId))
+      .leftJoin(departments, eq(departments.id, assets.departmentId))
+      .where(eq(assetInventoryLines.inventoryId, inventory.id))
+      .orderBy(assets.code);
+    const pending = lines.filter((l) => !l.line.result).length;
+    if (pending > 0) throw new ActionError("PRECONDITION_FAILED", `Còn ${pending} tài sản chưa ghi kết quả kiểm kê`);
+    const council = await councilMembers(inventory.councilIds);
+    const [scope] = inventory.departmentId
+      ? await db.select({ name: departments.name }).from(departments).where(eq(departments.id, inventory.departmentId))
+      : [{ name: "toàn công ty" }];
+    const count = (r: string) => lines.filter((l) => l.line.result === r).length;
+    const pdf = await renderInventoryPdf({
+      org: await getOrganization(db),
+      code: inventory.code,
+      title: inventory.title,
+      countDate: new Date(`${inventory.countDate}T12:00:00+07:00`),
+      scope: scope.name,
+      council,
+      lines: lines.map((l) => ({
+        code: l.code,
+        name: l.name,
+        holder: [l.holder ?? "Kho", l.department].filter(Boolean).join(" · "),
+        cost: l.cost,
+        bookValue: l.line.bookValue,
+        bookStatus: ASSET_STATUS_META[l.line.bookStatus].label,
+        result: COUNT_RESULT_META[l.line.result!].label,
+        condition: l.line.condition ?? "",
+        discrepancy: countDiscrepancy({ result: l.line.result, bookStatus: l.line.bookStatus }) ?? "",
+      })),
+      summary: { total: lines.length, found: count("FOUND"), damaged: count("DAMAGED"), missing: count("MISSING") },
+    });
+    const envelope = await createEnvelope(actorOf(ctx), {
+      title: `Biên bản kiểm kê tài sản ${inventory.code}`,
+      note: inventory.title,
+      file: new File([new Uint8Array(pdf)], `bien-ban-kiem-ke-${inventory.code}.pdf`, { type: "application/pdf" }),
+      signers: councilSigners(council, "Ban kiểm kê"),
+    });
+    const updated = await db
+      .update(assetInventories)
+      .set({ status: "SIGNING", envelopeId: envelope.id })
+      .where(and(eq(assetInventories.id, inventory.id), eq(assetInventories.status, "COUNTING")))
+      .returning({ id: assetInventories.id });
+    if (updated.length === 0) {
+      await cancelEnvelope(actorOf(ctx), envelope.id).catch(() => null);
+      throw new ActionError("CONFLICT", "Phiên kiểm kê vừa được người khác chốt");
+    }
+    return { envelopeId: envelope.id };
+  });
+
+export const cancelInventory = authedProcedure
+  .createServerAction()
+  .input(inventoryIdInput)
+  .handler(async ({ input, ctx }) => {
+    const inventory = await loadInventory(ctx, input.inventoryId);
+    if (inventory.createdById !== ctx.user.id) throw new ActionError("FORBIDDEN", "Chỉ người lập phiên kiểm kê được hủy");
+    if (inventory.status === "SIGNING" && inventory.envelopeId) await cancelEnvelope(actorOf(ctx), inventory.envelopeId);
+    const updated = await db
+      .update(assetInventories)
+      .set({ status: "CANCELLED" })
+      .where(and(eq(assetInventories.id, inventory.id), eq(assetInventories.status, "COUNTING")))
+      .returning({ id: assetInventories.id });
+    if (updated.length === 0) throw new ActionError("CONFLICT", "Phiên kiểm kê đã hoàn tất hoặc đã hủy");
+  });
+
+export const proposeDisposal = authedProcedure
+  .createServerAction()
+  .input(disposalInput)
+  .handler(async ({ input, ctx }) => {
+    requireManager(ctx);
+    const [asset] = await db.select().from(assets).where(eq(assets.id, input.assetId));
+    if (!asset) throw new ActionError("NOT_FOUND", "Không tìm thấy tài sản");
+    if (asset.status === "DISPOSED") throw new ActionError("CONFLICT", "Tài sản đã thanh lý");
+    if (asset.pendingHandoverId) throw new ActionError("CONFLICT", "Tài sản đang trong biên bản bàn giao chưa ký xong");
+    await assertNoOpenDisposal([asset.id]);
+    const council = await councilMembers(input.councilIds);
+    const today = vietnamToday();
+    const residual = residualAt(depreciableOf(asset), today);
+    const code = await nextCode("asset_disposal_seq", "TL");
+    const pdf = await renderDisposalPdf({
+      org: await getOrganization(db),
+      code,
+      createdAt: new Date(),
+      council,
+      asset: {
+        code: asset.code,
+        name: asset.name,
+        serial: asset.serial,
+        category: asset.category,
+        startDate: asset.purchaseDate,
+        cost: asset.cost,
+        usefulLifeMonths: asset.usefulLifeMonths,
+      },
+      accumulated: (BigInt(asset.cost) - residual).toString(),
+      residual: residual.toString(),
+      reason: input.reason,
+      method: input.method,
+    });
+    const envelope = await createEnvelope(actorOf(ctx), {
+      title: `Biên bản thanh lý tài sản ${code}`,
+      note: `${asset.code} - ${asset.name}`,
+      file: new File([new Uint8Array(pdf)], `bien-ban-thanh-ly-${code}.pdf`, { type: "application/pdf" }),
+      signers: councilSigners(council, "Ban thanh lý"),
+    });
+    try {
+      const [disposal] = await db
+        .insert(assetDisposals)
+        .values({
+          code,
+          assetId: asset.id,
+          reason: input.reason,
+          method: input.method,
+          councilIds: input.councilIds,
+          envelopeId: envelope.id,
+          proposedResidual: residual.toString(),
+          createdById: ctx.user.id,
+        })
+        .returning({ id: assetDisposals.id });
+      return { id: disposal.id, code, envelopeId: envelope.id };
+    } catch (error) {
+      await cancelEnvelope(actorOf(ctx), envelope.id).catch(() => null);
+      if (pgErrorCode(error) === PG_ERRORS.UNIQUE) throw new ActionError("CONFLICT", "Tài sản vừa được đưa vào hồ sơ thanh lý khác");
+      throw error;
+    }
+  });
+
+export const cancelDisposal = authedProcedure
+  .createServerAction()
+  .input(disposalIdInput)
+  .handler(async ({ input, ctx }) => {
+    const [disposal] = await db.select().from(assetDisposals).where(eq(assetDisposals.id, input.disposalId));
+    if (!disposal) throw new ActionError("NOT_FOUND", "Không tìm thấy hồ sơ thanh lý");
+    if (disposal.createdById !== ctx.user.id) throw new ActionError("FORBIDDEN", "Chỉ người lập hồ sơ thanh lý được hủy");
+    if (disposal.status === "SIGNING" && disposal.envelopeId) {
+      await cancelEnvelope(actorOf(ctx), disposal.envelopeId);
+      return;
+    }
+    const updated = await db
+      .update(assetDisposals)
+      .set({ status: "CANCELLED" })
+      .where(and(eq(assetDisposals.id, disposal.id), eq(assetDisposals.status, "SIGNED")))
+      .returning({ id: assetDisposals.id });
+    if (updated.length === 0) throw new ActionError("CONFLICT", "Hồ sơ thanh lý đã có quyết định hoặc đã hủy");
+  });
+
+export const decideDisposal = authedProcedure
+  .createServerAction()
+  .input(disposalDecisionInput)
+  .handler(async ({ input, ctx }) => {
+    if (!parseRoles(ctx.user.role).some((r) => (DIRECTOR_ROLES as readonly string[]).includes(r))) {
+      throw new ActionError("FORBIDDEN", "Chỉ Tổng giám đốc quyết định thanh lý tài sản");
+    }
+    if (input.decisionDate > vietnamToday()) throw new ActionError("UNPROCESSABLE_CONTENT", "Ngày quyết định không được ở tương lai");
+    return db.transaction(async (tx) => {
+      const [disposal] = await tx.select().from(assetDisposals).where(eq(assetDisposals.id, input.disposalId)).for("update");
+      if (!disposal) throw new ActionError("NOT_FOUND", "Không tìm thấy hồ sơ thanh lý");
+      if (disposal.status !== "SIGNED") throw new ActionError("CONFLICT", "Biên bản thanh lý chưa được Ban thanh lý ký đủ");
+      const [asset] = await tx.select().from(assets).where(eq(assets.id, disposal.assetId)).for("update");
+      if (asset.status === "DISPOSED") throw new ActionError("CONFLICT", "Tài sản đã thanh lý");
+      if (asset.pendingHandoverId) throw new ActionError("CONFLICT", "Tài sản đang trong biên bản bàn giao chưa ký xong");
+      if (input.decisionDate < asset.purchaseDate) throw new ActionError("UNPROCESSABLE_CONTENT", "Ngày quyết định trước ngày đưa tài sản vào sử dụng");
+      const [posted] = await tx
+        .select({ period: assetDepreciationRuns.period })
+        .from(assetDepreciationLines)
+        .innerJoin(assetDepreciationRuns, eq(assetDepreciationRuns.id, assetDepreciationLines.runId))
+        .where(
+          and(
+            eq(assetDepreciationLines.assetId, asset.id),
+            eq(assetDepreciationRuns.status, "POSTED"),
+            gte(assetDepreciationRuns.period, input.decisionDate.slice(0, 7)),
+            gt(assetDepreciationLines.amount, "0"),
+          ),
+        )
+        .limit(1);
+      if (posted) {
+        throw new ActionError("CONFLICT", `Kỳ khấu hao ${posted.period} đã khóa sổ có trích cho tài sản này; chọn ngày quyết định sau kỳ đó`);
+      }
+      const residual = residualAt(depreciableOf(asset), input.decisionDate);
+      await tx
+        .update(assetDisposals)
+        .set({
+          status: "COMPLETED",
+          decisionNumber: input.decisionNumber,
+          decisionDate: input.decisionDate,
+          decidedById: ctx.user.id,
+          residualValue: residual.toString(),
+          proceeds: input.proceeds,
+          disposalCost: input.disposalCost,
+        })
+        .where(eq(assetDisposals.id, disposal.id));
+      await tx
+        .update(assets)
+        .set({ status: "DISPOSED", disposedAt: input.decisionDate, holderUserId: null })
+        .where(eq(assets.id, asset.id));
+      await tx.insert(assetEvents).values({
+        assetId: asset.id,
+        action: "DISPOSED",
+        fromUserId: asset.holderUserId,
+        actorId: ctx.user.id,
+        note: `QĐ ${input.decisionNumber} ngày ${input.decisionDate.split("-").reverse().join("/")}; giá trị còn lại ${formatVnd(residual)}; thu ${formatVnd(input.proceeds)}; chi ${formatVnd(input.disposalCost)}`,
+      });
+      return { residual: residual.toString() };
     });
   });

@@ -280,7 +280,10 @@ test("HC4: lập hồ sơ, đưa văn bản vào, kết thúc, nộp lưu và in
   expect((await callAction(itLead, "closeCaseFile", { caseFileId: file!.id }))[1]).toBeNull();
   const [, leadArchive] = await callAction(itLead, "archiveCaseFile", { caseFileId: file!.id });
   expect(leadArchive?.code).toBe("FORBIDDEN");
-  expect((await callAction(clerk, "archiveCaseFile", { caseFileId: file!.id }))[1]).toBeNull();
+  const [transfer, transferError] = await callAction<{ envelopeId: string }>(clerk, "archiveCaseFile", { caseFileId: file!.id });
+  expect(transferError).toBeNull();
+  await signStep(itLead, transfer!.envelopeId);
+  await signStep(clerk, transfer!.envelopeId);
   const [archived] = await sql`select status, archived_at from case_files where id = ${file!.id}`;
   expect(archived.status).toBe("ARCHIVED");
 

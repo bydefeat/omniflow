@@ -9,10 +9,16 @@ import { requestTypes } from "@/modules/request-types/request-types.schema";
 import { requests } from "@/modules/requests/requests.schema";
 import { user } from "@/modules/users/users.schema";
 import { db } from "@/shared/libs/db.lib";
+import { parseRoles } from "@/shared/libs/role.lib";
+import { signingEnvelopes } from "@/modules/signing/signing.schema";
 
-import type { CaseItemKind } from "./records.constant";
-import { caseFileItems, caseFiles } from "./records.schema";
-import { sortByDocumentDate } from "./records.service";
+import { type CaseItemKind, DESTRUCTION_DECIDER_ROLES, PERMANENT_RETENTION } from "./records.constant";
+import type { FileListRow } from "./records.pdf";
+import { archiveTransfers, caseFileItems, caseFiles, recordDestructions } from "./records.schema";
+import { retentionExpired, retentionExpiresOn, sortByDocumentDate } from "./records.service";
+
+export const isRecordsDirector = (role: string | null | undefined) =>
+  parseRoles(role).some((r) => (DESTRUCTION_DECIDER_ROLES as readonly string[]).includes(r));
 
 export type RecordsActor = { id: string; role?: string | null; departmentId: string };
 
@@ -54,6 +60,7 @@ export async function listCaseFiles(me: RecordsActor, access: RecordsAccess, yea
       closedAt: caseFiles.closedAt,
       archivedAt: caseFiles.archivedAt,
       note: caseFiles.note,
+      archiveTransferId: caseFiles.archiveTransferId,
       itemCount: sql<number>`(select count(*)::int from ${caseFileItems} where ${caseFileItems.caseFileId} = ${caseFiles.id})`,
     })
     .from(caseFiles)
@@ -82,12 +89,28 @@ export async function getCaseFile(caseFileId: string) {
       keeperName: keeper.name,
       closedByName: closer.name,
       archivedByName: archiver.name,
+      transfer: {
+        id: archiveTransfers.id,
+        code: archiveTransfers.code,
+        status: archiveTransfers.status,
+        envelopeId: archiveTransfers.envelopeId,
+        createdById: archiveTransfers.createdById,
+      },
+      destruction: {
+        code: recordDestructions.code,
+        status: recordDestructions.status,
+        decisionNumber: recordDestructions.decisionNumber,
+        decisionDate: recordDestructions.decisionDate,
+        destroyedOn: recordDestructions.destroyedOn,
+      },
     })
     .from(caseFiles)
     .innerJoin(departments, eq(departments.id, caseFiles.ownerDepartmentId))
     .innerJoin(keeper, eq(keeper.id, caseFiles.keeperId))
     .leftJoin(closer, eq(closer.id, caseFiles.closedById))
     .leftJoin(archiver, eq(archiver.id, caseFiles.archivedById))
+    .leftJoin(archiveTransfers, eq(archiveTransfers.id, caseFiles.archiveTransferId))
+    .leftJoin(recordDestructions, eq(recordDestructions.id, caseFiles.destructionId))
     .where(eq(caseFiles.id, caseFileId));
   if (!file) return null;
   const rows = await db
@@ -232,4 +255,95 @@ export async function overdueArchiveCount(access: RecordsAccess) {
     .from(caseFiles)
     .where(and(eq(caseFiles.status, "CLOSED"), isNull(caseFiles.archivedAt), sql`${caseFiles.closedAt} < now() - interval '1 year'`));
   return row.total;
+}
+
+export async function fileListRows(caseFileIds: string[]): Promise<FileListRow[]> {
+  if (caseFileIds.length === 0) return [];
+  const rows = await db
+    .select({
+      code: caseFiles.code,
+      year: caseFiles.year,
+      title: caseFiles.title,
+      retention: caseFiles.retention,
+      note: caseFiles.note,
+      pages: sql<number | null>`(select case when bool_and(${caseFileItems.pages} is not null) then sum(${caseFileItems.pages})::int end from ${caseFileItems} where ${caseFileItems.caseFileId} = "case_files"."id")`,
+    })
+    .from(caseFiles)
+    .where(inArray(caseFiles.id, caseFileIds))
+    .orderBy(asc(caseFiles.year), asc(caseFiles.code));
+  return rows.map((r) => ({
+    code: r.code,
+    year: r.year,
+    title: r.title,
+    period: String(r.year),
+    retention: r.retention,
+    pages: r.pages ? String(r.pages) : "",
+    note: r.note ?? "",
+  }));
+}
+
+export async function listExpiredFiles(today: string) {
+  const rows = await db
+    .select({
+      id: caseFiles.id,
+      code: caseFiles.code,
+      year: caseFiles.year,
+      title: caseFiles.title,
+      retention: caseFiles.retention,
+      closedAt: caseFiles.closedAt,
+      archivedAt: caseFiles.archivedAt,
+      departmentName: departments.name,
+    })
+    .from(caseFiles)
+    .innerJoin(departments, eq(departments.id, caseFiles.ownerDepartmentId))
+    .where(and(eq(caseFiles.status, "ARCHIVED"), isNull(caseFiles.destructionId), ne(caseFiles.retention, PERMANENT_RETENTION)))
+    .orderBy(asc(caseFiles.year), asc(caseFiles.code));
+  return rows
+    .filter((r) => retentionExpired(r.retention, r.closedAt, today))
+    .map((r) => ({ ...r, expiresOn: retentionExpiresOn(r.retention, r.closedAt!)! }));
+}
+
+export type ExpiredFileRow = Awaited<ReturnType<typeof listExpiredFiles>>[number];
+
+const decider = alias(user, "decider");
+
+export async function listDestructions() {
+  return db
+    .select({
+      id: recordDestructions.id,
+      code: recordDestructions.code,
+      status: recordDestructions.status,
+      reason: recordDestructions.reason,
+      envelopeId: recordDestructions.envelopeId,
+      envelopeStatus: signingEnvelopes.status,
+      decisionNumber: recordDestructions.decisionNumber,
+      decisionDate: recordDestructions.decisionDate,
+      decidedByName: decider.name,
+      destroyedOn: recordDestructions.destroyedOn,
+      method: recordDestructions.method,
+      createdById: recordDestructions.createdById,
+      createdAt: recordDestructions.createdAt,
+      fileCount: sql<number>`(select count(*)::int from ${caseFiles} where ${caseFiles.destructionId} = ${recordDestructions.id})`,
+    })
+    .from(recordDestructions)
+    .leftJoin(signingEnvelopes, eq(signingEnvelopes.id, recordDestructions.envelopeId))
+    .leftJoin(decider, eq(decider.id, recordDestructions.decidedById))
+    .orderBy(desc(recordDestructions.createdAt))
+    .limit(100);
+}
+
+export type DestructionRow = Awaited<ReturnType<typeof listDestructions>>[number];
+
+export async function destructionFiles(destructionId: string) {
+  const ids = await db.select({ id: caseFiles.id }).from(caseFiles).where(eq(caseFiles.destructionId, destructionId));
+  return fileListRows(ids.map((r) => r.id));
+}
+
+export async function pendingTransfers() {
+  return db
+    .select({ id: archiveTransfers.id, code: archiveTransfers.code, envelopeId: archiveTransfers.envelopeId, departmentName: departments.name })
+    .from(archiveTransfers)
+    .innerJoin(departments, eq(departments.id, archiveTransfers.departmentId))
+    .where(eq(archiveTransfers.status, "SIGNING"))
+    .orderBy(desc(archiveTransfers.createdAt));
 }

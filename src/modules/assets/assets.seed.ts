@@ -110,7 +110,7 @@ export async function seedAssets() {
   const records = [
     { name: ITEMS[0].name, category: "Máy tính, thiết bị CNTT", serial: "DL5450-7HX2K93", cost: "32500000", life: 36, holder: employee, item: 0 },
     { name: ITEMS[1].name, category: "Máy tính, thiết bị CNTT", serial: "CN-0P2725H-1189", cost: "6200000", life: 36, holder: employee, item: 1 },
-    { name: "Máy photocopy Ricoh IM 2702", category: "Thiết bị văn phòng", serial: "RC2702-5521", cost: "48000000", life: 60, holder: office, item: null },
+    { name: "Máy photocopy Ricoh IM 2702", category: "Thiết bị văn phòng", serial: "RC2702-5521", cost: "48000000", life: 60, holder: office, item: null, since: "2024-07-15" },
     { name: "Máy chiếu Epson EB-X51", category: "Thiết bị văn phòng", serial: "EPX51-88213", cost: "14900000", life: 36, holder: office, item: null },
     { name: "Bàn họp gỗ 20 chỗ", category: "Nội thất văn phòng", serial: null, cost: "25000000", life: 96, holder: null, item: null },
   ];
@@ -126,7 +126,7 @@ export async function seedAssets() {
           name: r.name,
           category: r.category,
           serial: r.serial,
-          purchaseDate: vietnamToday(),
+          purchaseDate: "since" in r && r.since ? r.since : vietnamToday(),
           cost: r.cost,
           usefulLifeMonths: r.life,
           assetClass,
